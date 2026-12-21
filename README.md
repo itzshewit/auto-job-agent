@@ -83,6 +83,26 @@ deploy/            systemd units, logrotate, install.sh
 tests/             pytest suite (filters, db, scrapers, form analyzer)
 ```
 
+## Serverless cloud deployment ($0, no PC/phone/card)
+
+The agent also runs fully autonomously on **GitHub Actions + Vercel** — no
+server, no credit card, no always-on machine:
+
+- `.github/workflows/job-agent.yml` — every 4h (and on demand): restores the
+  cached `jobs.db`, harvests → filters → Gemini-scores → auto-applies via
+  Playwright → sends Telegram receipts → exports dashboard JSON → commits
+  state back to the private data repo.
+- `src/apply_runner.py` — headless apply worker (no bot polling needed).
+- `src/state_sync.py` — SQLite ↔ git-backed JSON bridge.
+- `api/[...slug].js` + `vercel.json` — dashboard backend on Vercel free tier;
+  reads/writes the private `job-agent-data` repo via the GitHub API.
+
+Required GitHub secrets (repo → Settings → Secrets → Actions):
+`GH_PAT`, `DATA_REPO`, `TELEGRAM_BOT_TOKEN`, `ADMIN_TELEGRAM_ID`,
+`GEMINI_API_KEY`, `WEB_TOKEN`.
+
+Vercel env vars: `GH_PAT`, `DATA_REPO`, `CODE_REPO`, `WEB_TOKEN`.
+
 ## Web dashboard
 
 A live dashboard is included (`src/webapp.py` + `web/index.html`, FastAPI + vanilla JS, zero build step, $0).

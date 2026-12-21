@@ -47,10 +47,20 @@ async function gh(path, { method = "GET", body } = {}) {
 async function readJson(path) {
   const hit = fileCache.get(path);
   if (hit && Date.now() - hit.ts < CACHE_TTL_MS) return hit.data;
-  const meta = await gh(`/repos/${env().dataRepo}/contents/${path}`);
-  const raw = Buffer.from(meta.content, "base64").toString("utf8");
-  const data = JSON.parse(raw);
-  fileCache.set(path, { sha: meta.sha, data, ts: Date.now() });
+  // raw media type: works for files of any size (contents API inlines only <1MB)
+  const res = await fetch(
+    `${GH_API}/repos/${env().dataRepo}/contents/${path}`,
+    {
+      headers: {
+        Authorization: `Bearer ${env().pat}`,
+        Accept: "application/vnd.github.raw",
+      },
+    }
+  );
+  if (res.status === 404) throw new Error(`not found: ${path}`);
+  if (!res.ok) throw new Error(`read ${path} -> ${res.status}`);
+  const data = JSON.parse(await res.text());
+  fileCache.set(path, { data, ts: Date.now() });
   return data;
 }
 

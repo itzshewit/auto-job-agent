@@ -122,6 +122,16 @@ async def run_harvest() -> dict[str, int]:
     stats = {"fetched": 0, "duplicates": 0, "filtered": 0, "scored": 0,
              "auto_queued": 0, "pending": 0, "manual": 0, "errors": 0}
 
+    # give FAILED jobs from previous days another chance (transient API errors)
+    try:
+        async with db.session() as conn:
+            await conn.execute(
+                "DELETE FROM jobs WHERE status='FAILED' AND created_at < datetime('now','-1 day')"
+            )
+            await conn.commit()
+    except Exception:
+        pass
+
     postings = await collect_jobs(db)
     stats["fetched"] = len(postings)
     log.info("Harvested %d raw postings", len(postings))
@@ -158,19 +168,21 @@ async def run_harvest() -> dict[str, int]:
             stats["duplicates"] += 1
             continue
 
-        # LLM scoring (falls back to keyword heuristic when no API key set)
+        # LLM scoring with daily free-tier budget; heuristic fallback beyond it
         try:
-            if llm.providers:
+            if llm.providers and await _llm_budget_ok(db):
                 ev = await llm.evaluate_job(
                     company=posting.company, title=posting.title,
                     location=posting.location, ats_provider=posting.ats_provider,
                     description=posting.description_raw,
                     profile_text=profile.to_prompt_context(),
                 )
+                await _llm_budget_consume(db)
             else:
                 from heuristic_scorer import heuristic_evaluate
 
-                log.info("No LLM keys — using heuristic scorer for %s", posting.url)
+                if llm.providers:
+                    log.info("LLM daily budget reached — heuristic for %s", posting.url)
                 ev = heuristic_evaluate(posting, profile)
         except Exception as e:
             log.warning("LLM scoring failed for %s: %s", posting.url, e)
@@ -208,11 +220,27 @@ async def run_harvest() -> dict[str, int]:
             await db.set_status(job_id, "MANUAL_ONLY", "complex ATS portal")
             stats["manual"] += 1
 
-        # polite delay between LLM calls
-        await asyncio.sleep(0.3)
+        # polite delay between LLM calls (free-tier rate limits)
+        await asyncio.sleep(s.llm_call_delay_seconds if llm.providers else 0.05)
 
     log.info("Harvest complete: %s", stats)
     return stats
+
+
+async def _llm_budget_ok(db: Database) -> bool:
+    from datetime import date
+
+    today = date.today().isoformat()
+    if await db.get_state("llm_calls_date", "") != today:
+        await db.set_state("llm_calls_date", today)
+        await db.set_state("llm_calls_count", "0")
+    used = int(await db.get_state("llm_calls_count", "0") or 0)
+    return used < get_settings().llm_daily_budget
+
+
+async def _llm_budget_consume(db: Database) -> None:
+    used = int(await db.get_state("llm_calls_count", "0") or 0) + 1
+    await db.set_state("llm_calls_count", str(used))
 
 
 async def _main() -> None:

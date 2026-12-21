@@ -20,10 +20,12 @@ class Settings(BaseSettings):
     admin_telegram_id: int = 0
 
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.1-flash-lite"
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
     llm_timeout_seconds: int = 60
+    llm_daily_budget: int = 200
+    llm_call_delay_seconds: float = 6.0
 
     database_path: str = "data/jobs.db"
     profile_path: str = "config/profile.json"

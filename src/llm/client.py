@@ -109,7 +109,11 @@ class LLMClient:
                 except (httpx.HTTPError, KeyError, IndexError, json.JSONDecodeError, ValidationError) as e:
                     last_err = e
                     log.warning("LLM %s output error (attempt %d): %s", provider, attempt, e)
-                    break  # bad output won't fix on retry of same provider
+                    # transient 5xx -> retry once on same provider; other errors -> next provider
+                    if isinstance(e, httpx.HTTPStatusError) and e.response.status_code >= 500 and attempt == 0:
+                        await asyncio.sleep(2 + random.random() * 3)
+                        continue
+                    break
         raise LLMError(f"All LLM providers failed: {last_err}")
 
     @staticmethod

@@ -44,7 +44,7 @@ sudo systemctl restart job-bot job-harvester.service
 
 ### LLM keys (free tier)
 
-- **Gemini**: [aistudio.google.com](https://aistudio.google.com) → API key (`gemini-2.5-flash`).
+- **Gemini**: [aistudio.google.com](https://aistudio.google.com) → API key (`gemini-3.1-flash-lite`).
 - **Groq**: [console.groq.com](https://console.groq.com) → API key (`llama-3.3-70b-versatile`).
 
 Either one works; both configured = automatic fallback on HTTP 429.

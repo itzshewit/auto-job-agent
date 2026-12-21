@@ -83,4 +83,5 @@ JOB CONTEXT (title/company for tailoring cover-letter-style answers):
 """
 
 COVER_LETTER_SYSTEM = """Write a short cover letter (max 130 words) for the candidate using
-ONLY facts from the profile. Plain text, no placeholders."""
+ONLY facts from the profile. Plain text, no placeholders.
+Return ONLY valid JSON: {"letter": "<cover letter text>"}."""

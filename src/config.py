@@ -105,6 +105,7 @@ class Compliance(BaseModel):
 class Autonomy(BaseModel):
     auto_submit_min_score: int = 90
     approval_min_score: int = 75
+    auto_apply_min_score: int = 55
     max_applications_per_day: int = 10
 
 

@@ -74,6 +74,7 @@
   "autonomy": {
     "auto_submit_min_score": 90,
     "approval_min_score": 75,
+    "auto_apply_min_score": 55,
     "max_applications_per_day": 10
   }
 }

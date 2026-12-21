@@ -1,4 +1,4 @@
-"""Unit tests for the deterministic rule filter."""
+"""Unit tests for the deterministic rule filter (remote-only policy)."""
 
 from filters.rule_filter import RuleFilter
 from scrapers.base import JobPosting
@@ -13,7 +13,11 @@ def make_job(**kw) -> JobPosting:
         location="Remote - Worldwide",
         url="https://example.com/job/1",
         apply_url="https://example.com/apply/1",
-        description_raw="We are hiring a software engineer. Remote worldwide.",
+        description_raw=(
+            "We are hiring a software engineer to join our distributed team. "
+            "This is a fully remote role open to candidates anywhere in the world. "
+            "You will work with Python, REST APIs and SQL on product features. " * 3
+        ),
     )
     base.update(kw)
     return JobPosting(**base)
@@ -38,47 +42,59 @@ def test_staff_principal_blocked():
         assert not rf.evaluate(make_job(title=title)).passed, title
 
 
-def test_us_only_geo_blocked():
+def test_onsite_job_blocked():
     rf = RuleFilter()
-    res = rf.evaluate(
-        make_job(description_raw="This role is open to US citizens only. Must be authorized to work in the US.")
-    )
+    res = rf.evaluate(make_job(
+        location="Berlin, Germany",
+        description_raw="On-site role in our Berlin office. Hybrid schedule required. " * 10,
+    ))
+    assert not res.passed
+    assert any("remote" in r or "geo" in r or "site" in r for r in res.reasons)
+
+
+def test_geo_pinned_remote_blocked():
+    rf = RuleFilter()
+    res = rf.evaluate(make_job(location="Remote - United States"))
     assert not res.passed
 
 
-def test_must_reside_in_us_blocked():
+def test_us_authorization_blocked():
     rf = RuleFilter()
-    res = rf.evaluate(
-        make_job(description_raw="Candidates must be located in the United States.")
-    )
+    res = rf.evaluate(make_job(description_raw=(
+        "Remote role. Candidates must be legally authorized to work in the United States. " * 10
+    )))
+    assert not res.passed
+
+
+def test_existing_visa_required_blocked():
+    rf = RuleFilter()
+    res = rf.evaluate(make_job(description_raw=(
+        "You must hold a valid US work visa or green card to apply. Remote worldwide. " * 10
+    )))
+    assert not res.passed
+
+
+def test_no_sponsorship_blocked():
+    rf = RuleFilter()
+    res = rf.evaluate(make_job(description_raw=(
+        "Remote worldwide. We are unable to provide visa sponsorship for this role. " * 10
+    )))
     assert not res.passed
 
 
 def test_security_clearance_blocked():
     rf = RuleFilter()
-    res = rf.evaluate(make_job(description_raw="Active TS/SCI clearance required."))
+    res = rf.evaluate(make_job(description_raw="Active TS/SCI clearance required. Remote. " * 10))
     assert not res.passed
 
 
-def test_no_sponsorship_remote_still_passes():
+def test_thin_description_blocked():
     rf = RuleFilter()
-    res = rf.evaluate(
-        make_job(
-            description_raw="Remote worldwide role. We are unable to provide visa sponsorship "
-                            "for candidates already authorized to work."
-        )
-    )
-    # remote-friendly mention should keep it eligible (LLM decides final)
-    assert res.passed, res.reasons
+    res = rf.evaluate(make_job(description_raw="Too short."))
+    assert not res.passed
 
 
-def test_no_sponsorship_non_remote_blocked():
+def test_spam_blocked():
     rf = RuleFilter()
-    res = rf.evaluate(
-        make_job(
-            title="Backend Engineer",
-            location="Berlin, Germany",
-            description_raw="On-site role in Berlin. No visa sponsorship available.",
-        )
-    )
+    res = rf.evaluate(make_job(description_raw="Earn $5000 a week from home, no experience needed. " * 10))
     assert not res.passed

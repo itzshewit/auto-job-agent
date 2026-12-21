@@ -27,6 +27,14 @@ from scrapers.base import JobPosting  # noqa: E402
 from scrapers.discovery import discover_new_slugs  # noqa: E402
 from scrapers.greenhouse import GreenhouseScraper  # noqa: E402
 from scrapers.lever import LeverScraper  # noqa: E402
+from scrapers.extra_boards import (  # noqa: E402
+    JobicyScraper,
+    PersonioScraper,
+    RecruiteeScraper,
+    RemoteOKScraper,
+    SmartRecruitersScraper,
+    WorkingNomadsScraper,
+)
 from scrapers.rss_boards import (  # noqa: E402
     HimalayasScraper,
     RemotiveScraper,
@@ -50,7 +58,22 @@ SCRAPERS = {
     "ashby": AshbyScraper,
 }
 
-RSS_SCRAPERS = [RemotiveScraper, WeWorkRemotelyScraper, HimalayasScraper]
+RSS_SCRAPERS = [
+    RemotiveScraper,
+    WeWorkRemotelyScraper,
+    HimalayasScraper,
+    JobicyScraper,
+    WorkingNomadsScraper,
+    RemoteOKScraper,
+]
+
+EXTRA_BOARD_SCRAPERS = {
+    "smartrecruiters": SmartRecruitersScraper,
+    "recruitee": RecruiteeScraper,
+    "personio": PersonioScraper,
+}
+
+AUTO_APPLY_PROVIDERS = ("greenhouse", "lever", "ashby")
 
 
 def _alert_crash(exc: BaseException) -> None:
@@ -75,6 +98,7 @@ def _alert_crash(exc: BaseException) -> None:
 async def collect_jobs(db: Database) -> list[JobPosting]:
     """Harvest all configured boards + RSS feeds."""
     postings: list[JobPosting] = []
+    s = get_settings()
     targets = load_search_targets()
 
     # seed static targets into ats_sources
@@ -94,9 +118,22 @@ async def collect_jobs(db: Database) -> list[JobPosting]:
                 except Exception as e:
                     log.warning("board %s/%s failed: %s", provider, src["company_slug"], e)
 
+    # slug-based boards (smartrecruiters, recruitee, personio)
+    async with SmartRecruitersScraper(timeout=s.request_timeout_seconds) as sr, \
+               RecruiteeScraper(timeout=s.request_timeout_seconds) as rc, \
+               PersonioScraper(timeout=s.request_timeout_seconds) as ps:
+        extra = {"smartrecruiters": sr, "recruitee": rc, "personio": ps}
+        for provider, scraper in extra.items():
+            for src in (await db.active_sources(provider))[: s.harvester_batch_limit]:
+                try:
+                    postings.extend(await scraper.fetch_board(src["company_slug"]))
+                    await db.mark_source_scraped(src["id"])
+                except Exception as e:
+                    log.warning("board %s/%s failed: %s", provider, src["company_slug"], e)
+
     # RSS feeds
     for cls in RSS_SCRAPERS:
-        async with cls(timeout=get_settings().request_timeout_seconds) as sc:
+        async with cls(timeout=s.request_timeout_seconds) as sc:
             try:
                 postings.extend(await sc.fetch_feed())
             except Exception as e:
@@ -146,8 +183,11 @@ async def run_harvest() -> dict[str, int]:
             log.warning("discovery failed: %s", e)
 
     autonomy = profile.autonomy
-    auto_min = autonomy.auto_submit_min_score
-    appr_min = autonomy.approval_min_score
+    apply_min = autonomy.auto_apply_min_score
+
+    # pre-rank by cheap skill/role relevance so the LLM budget is spent
+    # on the best-fitting jobs first (quality > quantity)
+    postings.sort(key=lambda p: _relevance(p, profile), reverse=True)
 
     for posting in postings:
         # dedupe
@@ -169,6 +209,7 @@ async def run_harvest() -> dict[str, int]:
             continue
 
         # LLM scoring with daily free-tier budget; heuristic fallback beyond it
+        used_llm = False
         try:
             if llm.providers and await _llm_budget_ok(db):
                 ev = await llm.evaluate_job(
@@ -178,6 +219,7 @@ async def run_harvest() -> dict[str, int]:
                     profile_text=profile.to_prompt_context(),
                 )
                 await _llm_budget_consume(db)
+                used_llm = True
             else:
                 from heuristic_scorer import heuristic_evaluate
 
@@ -202,22 +244,22 @@ async def run_harvest() -> dict[str, int]:
         )
         stats["scored"] += 1
 
-        if not ev.is_eligible_globally or ev.score < appr_min:
+        if not ev.is_eligible_globally or ev.score < apply_min:
             await db.set_status(job_id, "FILTERED_OUT", ev.reasoning)
             continue
 
-        supported = posting.ats_provider in ("greenhouse", "lever", "ashby")
-        if ev.score >= auto_min and supported and posting.ats_provider in ("greenhouse", "lever", "ashby"):
-            # Tier 1: zero-touch queue (worker in bot process picks it up)
+        supported = posting.ats_provider in AUTO_APPLY_PROVIDERS
+        if supported and used_llm:
+            # full auto-apply: worker fills & submits without human approval
             await db.set_status(job_id, "AUTO_QUEUED")
             stats["auto_queued"] += 1
         elif supported:
-            # Tier 2: pre-fill + Telegram approval gate
+            # heuristic-scored only -> human glance on dashboard first
             await db.set_status(job_id, "PENDING_APPROVAL")
             stats["pending"] += 1
         else:
-            # Tier 3: manual portal
-            await db.set_status(job_id, "MANUAL_ONLY", "complex ATS portal")
+            # complex/manual portal -> dashboard card with link + drafted answers
+            await db.set_status(job_id, "MANUAL_ONLY", "unsupported ATS portal")
             stats["manual"] += 1
 
         # polite delay between LLM calls (free-tier rate limits)
@@ -225,6 +267,18 @@ async def run_harvest() -> dict[str, int]:
 
     log.info("Harvest complete: %s", stats)
     return stats
+
+
+def _relevance(posting: JobPosting, profile) -> int:
+    """Cheap keyword-overlap score used only for ordering candidates."""
+    import re
+
+    skills = {s.lower() for s in profile.preferences.skills if len(s) > 2}
+    roles = {r.lower() for r in profile.preferences.target_roles}
+    hay = (f"{posting.title} {posting.location} {posting.description_raw[:4000]}").lower()
+    hits = sum(1 for s in skills if s in hay)
+    role_hits = sum(1 for r in roles if any(w in hay for w in r.split() if len(w) > 3))
+    return hits * 3 + role_hits * 5
 
 
 async def _llm_budget_ok(db: Database) -> bool:

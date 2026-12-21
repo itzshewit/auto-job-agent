@@ -151,6 +151,19 @@ async def job_detail(request: Request, job_id: int):
     return job
 
 
+@app.post("/api/jobs/{job_id}/apply", dependencies=[Depends(require_auth)])
+async def enqueue_apply(request: Request, job_id: int):
+    """Promote a job to AUTO_QUEUED so the worker applies to it."""
+    db: Database = _db(request)
+    job = await db.get_job(job_id)
+    if not job:
+        raise HTTPException(404, "job not found")
+    if job.get("ats_provider") not in ("greenhouse", "lever", "ashby"):
+        raise HTTPException(400, "auto-apply only supports greenhouse/lever/ashby")
+    await db.set_status(job_id, "AUTO_QUEUED")
+    return {"ok": True, "status": "AUTO_QUEUED"}
+
+
 class StatusUpdate(BaseModel):
     status: str
     note: str | None = None

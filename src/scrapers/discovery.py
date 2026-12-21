@@ -17,16 +17,23 @@ log = logging.getLogger(__name__)
 GREENHOUSE_RE = re.compile(r"boards(?:-api)?\.greenhouse\.io/([A-Za-z0-9_-]+)", re.I)
 LEVER_RE = re.compile(r"(?:jobs\.)?lever\.co/([A-Za-z0-9_-]+)", re.I)
 ASHBY_RE = re.compile(r"jobs\.ashbyhq\.com/([A-Za-z0-9_-]+)", re.I)
+SMARTRECRUITERS_RE = re.compile(r"jobs\.smartrecruiters\.com/([A-Za-z0-9_-]+)", re.I)
+RECRUITEE_RE = re.compile(r"([A-Za-z0-9_-]+)\.recruitee\.com", re.I)
+PERSONIO_RE = re.compile(r"([A-Za-z0-9_-]+)\.jobs\.personio\.de", re.I)
 
 PROVIDER_PATTERNS = {
     "greenhouse": GREENHOUSE_RE,
     "lever": LEVER_RE,
     "ashby": ASHBY_RE,
+    "smartrecruiters": SMARTRECRUITERS_RE,
+    "recruitee": RECRUITEE_RE,
+    "personio": PERSONIO_RE,
 }
 
 BAD_SLUGS = {
     "embed", "job", "jobs", "board", "boards", "api", "v1", "postings",
-    "greenhouse", "lever", "ashbyhq", "www", "com",
+    "greenhouse", "lever", "ashbyhq", "www", "com", "apply", "careers",
+    "en", "de", "fr", "es", "it", "nl", "pt", "pl", "tr", "br",
 }
 
 

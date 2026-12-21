@@ -49,6 +49,9 @@ async def _send_card(bot, db: Database, job: dict) -> None:
     from bot.notifications import job_caption, job_keyboard, screenshot_file
 
     s = get_settings()
+    if not s.admin_telegram_id or s.admin_telegram_id < 100000:
+        log.info("admin Telegram ID not configured — skipping card for job %s", job.get("id"))
+        return
     text = job_caption(job)
     shot = screenshot_file(job.get("screenshot_path"))
     try:

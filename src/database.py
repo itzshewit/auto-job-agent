@@ -228,8 +228,15 @@ class Database:
             await conn.commit()
 
     async def seed_sources(self, targets: dict[str, Any]) -> None:
-        for provider in ("greenhouse", "lever", "ashby"):
-            key = {"greenhouse": "greenhouse_boards", "lever": "lever_boards", "ashby": "ashby_boards"}[provider]
+        keymap = {
+            "greenhouse": "greenhouse_boards",
+            "lever": "lever_boards",
+            "ashby": "ashby_boards",
+            "smartrecruiters": "smartrecruiters_boards",
+            "recruitee": "recruitee_boards",
+            "personio": "personio_boards",
+        }
+        for provider, key in keymap.items():
             for slug in targets.get(key, []):
                 await self.add_source(provider, slug)
 

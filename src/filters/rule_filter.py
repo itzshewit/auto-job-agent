@@ -1,4 +1,12 @@
-"""Deterministic pre-LLM filter enforcing hard eligibility constraints."""
+"""Deterministic pre-LLM filter enforcing hard eligibility constraints.
+
+Policy (user requirements):
+- REMOTE jobs only. Onsite/hybrid roles are rejected outright.
+- Must be open to someone living in Ethiopia: reject geo-pinned roles,
+  citizenship requirements, and roles demanding existing work authorization
+  or a visa *before* sponsorship in a specific country.
+- Reject seniority far above candidate level.
+"""
 
 from __future__ import annotations
 
@@ -7,38 +15,70 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from scrapers.base import JobPosting
+    from ..scrapers.base import JobPosting
 
 # Seniority / level blockers
 SENIORITY_BLOCKERS = re.compile(
     r"\b(senior|sr\.?|staff|principal|lead|leader|manager|director|vp|vice president|"
-    r"head of|chief|iii|iv|distinguished)\b",
+    r"head of|chief|iii|iv|distinguished|architect)\b",
     re.I,
 )
 
-# Geo / authorization blockers — applied to title+location+description
-GEO_BLOCKERS = [
+# --- hard geo / authorization blockers ---
+HARD_BLOCKERS = [
     (re.compile(r"\b(us|u\.s\.|united states|usa)\s+citizens?\s+only\b", re.I), "US citizens only"),
-    (re.compile(r"\bmust\s+(be\s+)?(located|reside|residing|based)\s+in\s+the\s+(us|united states|usa|uk|united kingdom|canada|australia|germany|france)\b", re.I), "must reside in specific country"),
-    (re.compile(r"\b(right to work|work authorization|work permit)\s+(in\s+)?(the\s+)?(uk|eu|european union|canada|australia)\b", re.I), "country-specific work authorization required"),
-    (re.compile(r"\b(eu|uk|us)\s+citizens?\s+only\b", re.I), "citizenship restriction"),
-    (re.compile(r"\bactive\s+(security\s+)?clearance\b|\bts/sci\b|\bsecret\s+clearance\b", re.I), "security clearance required"),
+    (re.compile(r"\b(eu|uk|us|australia|canada)\s+citizens?\s+only\b", re.I), "citizenship restriction"),
+    (re.compile(r"\bmust\s+(be\s+)?(located|reside|residing|based)\s+in\s+(the\s+)?(us|united states|usa|uk|united kingdom|canada|australia|germany|france|netherlands|spain|poland|ireland|singapore|japan|india|brazil|mexico)\b", re.I), "must reside in specific country"),
+    (re.compile(r"\bactive\s+(security\s+)?clearance\b|\bts/sci\b|\bsecret\s+clearance\b|\bpublic\s+trust\b", re.I), "security clearance required"),
     (re.compile(r"\bw-?2\s+(employee|only)\b|\b1099\s+only\b", re.I), "US tax status (W2/1099) only"),
+    # must already hold authorization — candidate does not
+    (re.compile(r"\b(legally\s+)?(authorized|authorised|eligible)\s+to\s+work\s+(in|within|for)\b", re.I), "existing work authorization required"),
+    (re.compile(r"\b(valid\s+)?(us|uk|eu| canadian|australian)?\s*(work\s+)?(visa|permit|authorization|right to work)\s+(in\s+)?(the\s+)?(us|usa|uk|united kingdom|eu|european union|canada|australia)\b", re.I), "country work permit required"),
+    (re.compile(r"\b(must\s+(have|hold)|required\s+to\s+(have|hold)|need(s|ed)?\s+to\s+(have|hold))\b[^.\n]{0,60}\b(visa|permit|work\s+authorization|citizenship|green\s*card|pr\b)", re.I), "must already hold visa/permit/citizenship"),
+    (re.compile(r"\b(us|usa|uk|eu)\s+(person|national|permanent\s+resident)\b", re.I), "US/UK/EU person required"),
+    (re.compile(r"\bsponsorship\s+is\s+(not|un)\s?available\b|\bno\s+(visa\s+)?sponsorship\b|\bsponsorship\s+not\s+(available|provided|offered|possible)\b", re.I), "no visa sponsorship"),
+    (re.compile(r"\bunable\s+to\s+(provide|offer|sponsor)\b.{0,40}\b(visa|sponsor|relocation|work\s+permit)", re.I), "no visa/relocation support"),
+    (re.compile(r"\bon-?site\s+(in|at|only|required)\b|\bin-?office\s+(in|at|only|required)\b", re.I), "explicit on-site requirement"),
 ]
 
-NO_SPONSORSHIP = re.compile(
-    r"\bno\s+(visa\s+)?sponsorship\b|\bsponsorship\s+not\s+(available|provided|offered)\b", re.I
-)
-
-# Signals that a job is globally remote friendly
+# Signals a job is genuinely remote-friendly
 REMOTE_OK = re.compile(
-    r"\b(remote|anywhere|worldwide|global|distributed|work from anywhere|"
-    r"emea|apac|utc\+?3|any timezone|all timezones)\b",
+    r"\b(remote|anywhere|worldwide|global|distributed|work\s+from\s+anywhere|"
+    r"work\s+from\s+home|wfh|digital\s+nomad|emea|apac|latam|"
+    r"all\s+time\s?zones|any\s+time\s?zone|utc\+?\d|follow\s+your\s+own\s+hours)\b",
     re.I,
 )
 
 ON_SITE_HINT = re.compile(
-    r"\b(on-?site|in-?office|hybrid|must\s+commute|relocation\s+to)\b", re.I
+    r"\b(on-?site|in-?office|hybrid|must\s+commute|relocat\w+\s+to|office[- ]based)\b", re.I
+)
+
+# location values that mean "anywhere"
+REMOTE_LOC = re.compile(
+    r"\b(remote|anywhere|worldwide|global|distributed|wfh|virtual|earth|"
+    r"international|all\s+locations|emea|apac)\b", re.I
+)
+
+# country/city names that indicate geo-pinning when NOT remote
+GEO_PIN_LOCATION = re.compile(
+    r"\b(new york|san francisco|london|berlin|paris|amsterdam|dublin|toronto|"
+    r"vancouver|austin|seattle|boston|chicago|los angeles|atlanta|denver|miami|"
+    r"singapore|tokyo|sydney|melbourne|bangalore|bengaluru|hyderabad|mumbai|"
+    r"warsaw|krakow|lisbon|madrid|barcelona|stockholm|oslo|copenhagen|helsinki|"
+    r"zurich|geneva|munich|hamburg|frankfurt|rome|milan|tel\s*aviv|dubai|"
+    r"abu\s*dhabi|riyadh|doha|cape\s*town|lagos|nairobi|cairo|accra|"
+    r"united states|usa|uk|united kingdom|canada|australia|germany|france|"
+    r"netherlands|spain|poland|ireland|japan|india|brazil|mexico|argentina|"
+    r"colombia|chile|peru|egypt|nigeria|kenya|south africa|morocco|israel|"
+    r"united arab emirates|saudi arabia|qatar|bahrain|kuwait|oman)\b",
+    re.I,
+)
+
+# obvious spam / non-job patterns
+SPAM_RE = re.compile(
+    r"\b(earn\s+\$|make\s+money\s+fast|work\s+from\s+home\s+no\s+experience\s+needed|"
+    r"crypto\s+airdrop|nft\s+migration|onlyfans|adult\s+content|click\s+here\s+to\s+earn)\b",
+    re.I,
 )
 
 
@@ -48,44 +88,56 @@ class FilterResult:
     reasons: list[str]
 
 
+def _get(job: "JobPosting | dict", key: str) -> str:
+    if isinstance(job, dict):
+        return str(job.get(key) or "")
+    return str(getattr(job, key, "") or "")
+
+
 class RuleFilter:
     """Cheap deterministic gate run before spending LLM tokens."""
 
-    def __init__(self, allow_seniority_in_title: bool = False) -> None:
-        self.allow_seniority_in_title = allow_seniority_in_title
-
     def evaluate(self, job: "JobPosting | dict") -> FilterResult:
-        title = self._get(job, "title") or ""
-        location = self._get(job, "location") or ""
-        description = self._get(job, "description_raw") or ""
+        title = _get(job, "title")
+        location = _get(job, "location")
+        description = _get(job, "description_raw")
+        url = _get(job, "url") or _get(job, "apply_url")
         reasons: list[str] = []
+
+        text_all = f"{title}\n{location}\n{description[:8000]}"
+
+        # --- spam ---
+        if SPAM_RE.search(text_all):
+            reasons.append("spam/non-job pattern")
+
+        # --- missing essentials ---
+        if not title.strip() or len(description.strip()) < 200:
+            reasons.append("missing title or substantive description")
+        if not url.startswith(("http://", "https://")):
+            reasons.append("no valid apply URL")
 
         # --- seniority blockers on title ---
         m = SENIORITY_BLOCKERS.search(title)
         if m:
             reasons.append(f"seniority blocker in title: '{m.group(0)}'")
 
-        # --- geo / auth blockers ---
-        haystack = f"{location}\n{description[:8000]}"
-        for pattern, label in GEO_BLOCKERS:
-            if pattern.search(haystack):
+        # --- hard geo/auth blockers anywhere in posting ---
+        for pattern, label in HARD_BLOCKERS:
+            if pattern.search(text_all):
                 reasons.append(f"geo/authorization blocker: {label}")
 
-        # --- no-sponsorship only blocks non-remote-friendly roles ---
-        text_all = f"{title}\n{location}\n{description[:8000]}"
-        if NO_SPONSORSHIP.search(text_all) and not REMOTE_OK.search(text_all):
-            reasons.append("no visa sponsorship + not remote-friendly")
+        # --- remote-only enforcement ---
+        loc_remote = bool(REMOTE_LOC.search(location))
+        desc_remote = bool(REMOTE_OK.search(description[:6000]))
+        if not (loc_remote or desc_remote):
+            reasons.append("not a remote job")
+        # geo-pinned location: "Remote - United States" style is NOT global remote
+        if GEO_PIN_LOCATION.search(location.strip()) and not re.search(
+            r"worldwide|anywhere|global|distributed|all\s+locations|work\s+from\s+anywhere", location, re.I
+        ):
+            reasons.append("location is geo-pinned (onsite/hybrid or country-restricted remote)")
+        if ON_SITE_HINT.search(location) and not loc_remote:
+            reasons.append("on-site/hybrid location")
 
-        # --- on-site only with geo pin ---
-        if ON_SITE_HINT.search(location or "") and not REMOTE_OK.search(text_all):
-            reasons.append("on-site/hybrid role, not remote")
-
-        # dedupe reasons
         reasons = list(dict.fromkeys(reasons))
         return FilterResult(passed=not reasons, reasons=reasons)
-
-    @staticmethod
-    def _get(job: "JobPosting | dict", key: str) -> str:
-        if isinstance(job, dict):
-            return str(job.get(key) or "")
-        return str(getattr(job, key, "") or "")

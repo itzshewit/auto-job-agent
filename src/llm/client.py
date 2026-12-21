@@ -13,6 +13,7 @@ from pydantic import BaseModel, ValidationError
 
 from config import get_settings, load_profile
 from .prompts import (
+    COVER_LETTER_SYSTEM,
     FORM_ANSWER_SYSTEM,
     FORM_ANSWER_USER_TEMPLATE,
     SCORING_SYSTEM,
@@ -164,6 +165,31 @@ class LLMClient:
         )
         result = await self.generate_json(FORM_ANSWER_SYSTEM, user, FormAnswers)
         return result.answers
+
+    async def cover_letter(
+        self,
+        *,
+        company: str,
+        title: str,
+        company_context: str = "",
+        job_context: str = "",
+        profile_text: str | None = None,
+    ) -> str:
+        """Research-informed cover letter grounded only in profile facts."""
+        user = (
+            f"CANDIDATE PROFILE:\n{profile_text or load_profile().to_prompt_context()}\n\n"
+            f"ROLE: {title} at {company}\n\n"
+            f"COMPANY RESEARCH (from their site/ATS page):\n{company_context[:3000]}\n\n"
+            f"JOB POSTING CONTEXT:\n{job_context[:4000]}\n\n"
+            "Write the cover letter now (max 130 words, plain text, no placeholders)."
+        )
+        # cover letter is free text, not strict JSON — ask model for raw text
+        # by wrapping generate via a tiny schema
+        class _CL(BaseModel):
+            letter: str
+
+        res = await self.generate_json(COVER_LETTER_SYSTEM, user, _CL)
+        return res.letter[:1500]
 
 
 _client: LLMClient | None = None

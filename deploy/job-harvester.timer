@@ -1,9 +1,9 @@
 [Unit]
-Description=Run auto-job-agent harvester every 3 hours
+Description=Run auto-job-agent harvester every 4 hours
 
 [Timer]
 OnBootSec=5min
-OnUnitActiveSec=3h
+OnUnitActiveSec=4h
 Persistent=true
 
 [Install]

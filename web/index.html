@@ -228,6 +228,7 @@ async function tableJobs(statuses){
     : `<tr><td colspan="7" class="muted" style="padding:24px">No jobs in this category yet.</td></tr>`);
 }
 async function setStatus(id,status){ await api(`/api/jobs/${id}/status`,{method:'POST',body:JSON.stringify({status})}); toast('Updated → '+status); loadDashboard(); }
+async function enqueueApply(id){ await api(`/api/jobs/${id}/apply`,{method:'POST'}); toast('Queued for auto-apply ⚡'); $('#jobmodal').classList.remove('open'); loadDashboard(); }
 
 async function openJob(id){
   const j = await api(`/api/jobs/${id}`);
@@ -250,6 +251,7 @@ async function openJob(id){
     ${ans.answers?`<h2>Form answers</h2><pre style="font-size:12.5px;background:#0d1526;color:#cdd6ea;padding:12px;border-radius:10px;overflow:auto">${esc(JSON.stringify(ans.answers,null,2))}</pre>`:''}
     ${j.screenshot_path?`<h2>Screenshot</h2><img class="shot" src="/screenshots/${encodeURI(j.screenshot_path.split('/screenshots/')[1]||j.screenshot_path)}" onerror="this.style.display='none'">`:''}
     <div class="row" style="margin-top:16px">
+      ${['PENDING_APPROVAL','DISCOVERED','AUTO_QUEUED','MANUAL_ONLY','FILTERED_OUT'].includes(j.status) && ['greenhouse','lever','ashby'].includes(j.ats_provider) ? `<button onclick="enqueueApply(${j.id})">⚡ Apply now</button>`:''}
       ${['PENDING_APPROVAL','DISCOVERED','AUTO_QUEUED'].includes(j.status)?`<button onclick="setStatus(${j.id},'SKIPPED');$('#jobmodal').classList.remove('open')">✕ Skip</button>`:''}
       ${j.status==='APPLIED'?`<button onclick="setStatus(${j.id},'OFFER')">★ Mark as Offer</button><button class="ghost" onclick="setStatus(${j.id},'INTERVIEW')">Mark Interview</button>`:''}
       <button class="ghost" onclick="window.open('${j.apply_url}','_blank')">Open apply page ↗</button>

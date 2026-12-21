@@ -134,7 +134,7 @@ class ApplyEngine:
         self.profile = load_profile()
         self.resume_path = str(self.profile.resume_path())
 
-    async def draft_answers(self, job: JobPosting, fields: list) -> dict[str, str]:
+    async def draft_answers(self, job: JobPosting, fields: list, research: str = "") -> dict[str, str]:
         """Use LLM to produce answers for extracted form fields."""
         llm_fields = [
             FormField(
@@ -148,7 +148,10 @@ class ApplyEngine:
         ]
         if not llm_fields:
             return {}
-        context = f"Applying to {job.company} — {job.title} ({job.location})"
+        context = (
+            f"Applying to {job.company} — {job.title} ({job.location})\n\n"
+            f"COMPANY/ROLE RESEARCH gathered from the live application page:\n{research[:3500]}"
+        )
         if not get_llm_client().providers:
             return default_answers(llm_fields)
         return await get_llm_client().answer_form_fields(
@@ -198,8 +201,22 @@ class ApplyEngine:
             await handler.prepare(page)
 
             fields = await extract_form_fields(page)
+
+            # research the company/role from the live page before drafting
+            research = await self._extract_page_context(page)
+
             if answers is None:
-                answers = await self.draft_answers(job, fields_to_llm_schema(fields))
+                answers = await self.draft_answers(job, fields_to_llm_schema(fields), research)
+
+            # research-informed cover letter (only when LLM available & not supplied)
+            if get_llm_client().providers and not answers.get("tailored_cover_letter"):
+                try:
+                    answers["tailored_cover_letter"] = await get_llm_client().cover_letter(
+                        company=job.company, title=job.title,
+                        company_context=research, job_context=job.description_raw[:3000],
+                    )
+                except Exception as e:
+                    log.warning("cover letter generation failed: %s", e)
 
             fill_results = await handler.fill_form(
                 page, answers, fields=fields, resume_path=self.resume_path
@@ -255,6 +272,20 @@ class ApplyEngine:
             except Exception:
                 pass
             await asyncio.sleep(0.5)  # let chromium fully exit
+
+    @staticmethod
+    async def _extract_page_context(page) -> str:
+        """Grab title/meta/visible text from the application page for research."""
+        try:
+            return await page.evaluate(
+                """() => {
+                    const meta = n => (document.querySelector(`meta[name="${n}"],meta[property="${n}"]`)||{}).content || '';
+                    const text = (document.body && document.body.innerText || '').replace(/\\s+/g,' ').slice(0, 4500);
+                    return [document.title, meta('description'), meta('og:description'), text].filter(Boolean).join('\\n\\n');
+                }"""
+            )
+        except Exception:
+            return ""
 
     @staticmethod
     async def _captcha_present(page) -> bool:

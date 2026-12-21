@@ -119,6 +119,11 @@ async def export_state(db: Database, run_stats: dict | None = None) -> None:
         provider_counts[r["ats_provider"]] = provider_counts.get(r["ats_provider"], 0) + 1
 
     applied_today = await db.applied_today_count()
+    try:
+        from llm.client import get_llm_client
+        llm_enabled = bool(get_llm_client().providers)
+    except Exception:
+        llm_enabled = False
     overview = {
         "status_counts": status_counts,
         "provider_counts": provider_counts,
@@ -130,7 +135,7 @@ async def export_state(db: Database, run_stats: dict | None = None) -> None:
         "paused": await db.is_paused(),
         "dry_run": s.dry_run,
         "last_harvest": await db.get_state("last_harvest", "") or _now(),
-        "llm_enabled": True,
+        "llm_enabled": llm_enabled,
         "total_jobs": len(rows),
     }
     if run_stats:

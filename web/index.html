@@ -77,6 +77,22 @@
   .badge-live { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--accent2); font-weight:600;}
   .badge-live::before { content:''; width:8px; height:8px; border-radius:50%; background:var(--accent2); animation:pulse 1.6s infinite; }
   @keyframes pulse { 50% { opacity:.35; } }
+  .topbar { display:none; align-items:center; gap:12px; margin-bottom:16px; }
+  #navtoggle { display:none; background:#10182b; color:#fff; border:none; border-radius:10px;
+               padding:10px 15px; font-size:19px; cursor:pointer; line-height:1; }
+  .scrim { position:fixed; inset:0; background:rgba(10,15,30,.45); z-index:55; display:none; }
+  .scrim.show { display:block; }
+  @media (max-width: 820px) {
+    aside { position: fixed; top:0; left:0; bottom:0; width:250px; z-index:60;
+            transform: translateX(-105%); transition: transform .25s ease; }
+    aside.open { transform: translateX(0); box-shadow: 0 0 40px rgba(0,0,0,.4); }
+    .topbar { display:flex; }
+    #navtoggle { display:inline-block; }
+    main { padding: 18px 14px; }
+    .kv { grid-template-columns: 120px 1fr; }
+    table { font-size: 12.5px; }
+    td, th { padding: 8px 6px; }
+  }
 </style>
 </head>
 <body>
@@ -94,6 +110,11 @@
     <div class="foot" id="sysfoot"></div>
   </aside>
   <main>
+    <div class="topbar">
+      <button id="navtoggle" title="Menu">☰</button>
+      <div class="brand" style="padding:0;font-size:16px">auto<span>job</span>agent</div>
+    </div>
+    <div class="scrim" id="scrim"></div>
     <div id="tab-dashboard" class="tabpane">
       <h1>Dashboard</h1>
       <div class="sub" id="dashsub"></div>
@@ -165,7 +186,11 @@ async function api(path, opts={}){
 }
 
 // ---------- tabs ----------
+function closeNav(){ document.querySelector('aside').classList.remove('open'); $('#scrim').classList.remove('show'); }
+$('#navtoggle').onclick=()=>{ document.querySelector('aside').classList.add('open'); $('#scrim').classList.add('show'); };
+$('#scrim').onclick=closeNav;
 document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>{
+  closeNav();
   document.querySelectorAll('nav a').forEach(x=>x.classList.remove('active'));
   a.classList.add('active');
   document.querySelectorAll('.tabpane').forEach(p=>p.classList.add('hidden'));
@@ -177,11 +202,11 @@ document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>{
 async function loadDashboard(){
   OVERVIEW = await api('/api/overview');
   const o=OVERVIEW;
-  $('#dashsub').textContent = `Last harvest: ${o.last_harvest || 'never'} · Mode: ${o.dry_run?'DRY-RUN':'LIVE'} · LLM: ${o.llm_enabled?'enabled':'heuristic fallback'}`;
+  $('#dashsub').textContent = `Last harvest: ${o.last_harvest ? new Date(o.last_harvest).toLocaleString() : 'never'} · Mode: ${o.dry_run?'DRY-RUN':'LIVE'} · LLM: ${o.llm_enabled?'enabled':'heuristic fallback'}`;
   $('#statcards').innerHTML = `
-    <div class="card blue"><div class="num">${o.scraped_today}</div><div class="lbl">Scraped today</div></div>
-    <div class="card amber"><div class="num">${o.pending_approvals}</div><div class="lbl">Pending approval</div></div>
-    <div class="card green"><div class="num">${o.applied_today}/${o.max_applications_per_day}</div><div class="lbl">Applied today</div></div>
+    <div class="card blue"><div class="num">${o.scraped_today ?? 0}</div><div class="lbl">Scraped today</div></div>
+    <div class="card amber"><div class="num">${o.pending_approvals ?? 0}</div><div class="lbl">Pending approval</div></div>
+    <div class="card green"><div class="num">${o.applied_today ?? 0}/${o.max_applications_per_day ?? '–'}</div><div class="lbl">Applied today</div></div>
     <div class="card"><div class="num">${o.paused?'⏸':'▶️'}</div><div class="lbl">${o.paused?'Paused':'Running'}</div></div>`;
   const pend = await api('/api/jobs?status=PENDING_APPROVAL&limit=8');
   $('#pendinglist').innerHTML = pend.jobs.length ? `<table><tr><th>Score</th><th>Company</th><th>Role</th><th>Location</th><th></th></tr>` +

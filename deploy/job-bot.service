@@ -1,0 +1,17 @@
+[Unit]
+Description=auto-job-agent Telegram bot + apply worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jobagent
+WorkingDirectory=/opt/auto-job-agent
+EnvironmentFile=/opt/auto-job-agent/.env
+ExecStart=/opt/auto-job-agent/.venv/bin/python src/bot_main.py
+Restart=always
+RestartSec=10
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

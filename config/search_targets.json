@@ -1,0 +1,74 @@
+{
+  "greenhouse_boards": [
+    "airbnb",
+    "stripe",
+    "datadog",
+    "gitlab",
+    "elastic",
+    "mongodb",
+    "automattic",
+    "okta",
+    "cloudflare",
+    "duolingo",
+    "coinbase",
+    "plaid",
+    "brex",
+    "ramp",
+    "affirm",
+    "samsara",
+    "scaleai"
+  ],
+  "lever_boards": [
+    "palantir",
+    "wealthfront"
+  ],
+  "ashby_boards": [
+    "openai",
+    "anthropic",
+    "perplexity",
+    "linear",
+    "notion",
+    "ramp",
+    "brex",
+    "figma",
+    "replit",
+    "supabase",
+    "render",
+    "railway",
+    "modal",
+    "cognition",
+    "elevenlabs",
+    "cohere",
+    "harvey",
+    "sierra",
+    "decagon",
+    "writer",
+    "runway",
+    "pika",
+    "krea",
+    "ideogram",
+    "midjourney",
+    "suno",
+    "greptile",
+    "mintlify",
+    "coderabbit",
+    "magic",
+    "factory"
+  ],
+  "rss_feeds": {
+    "remotive": "https://remotive.com/api/remote-jobs?category=software-dev",
+    "weworkremotely": "https://weworkremotely.com/categories/remote-programming-jobs.rss",
+    "himalayas": "https://himalayas.app/jobs/api?limit=100"
+  },
+  "discovery": {
+    "enabled": true,
+    "interval_hours": 24,
+    "queries": [
+      "site:boards.greenhouse.io remote android developer",
+      "site:boards.greenhouse.io remote kotlin",
+      "site:jobs.lever.co remote python intern",
+      "site:jobs.ashbyhq.com remote software engineer intern",
+      "site:boards.greenhouse.io remote \"software engineer\" worldwide"
+    ]
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "personal": {
+    "first_name": "First",
+    "last_name": "Last",
+    "full_name": "First Last",
+    "email": "user@example.com",
+    "phone": "+251900000000",
+    "city": "Addis Ababa",
+    "country": "Ethiopia",
+    "timezone": "UTC+3",
+    "linkedin_url": "https://linkedin.com/in/username",
+    "github_url": "https://github.com/username",
+    "portfolio_url": "https://example.com"
+  },
+  "education": {
+    "degree": "Bachelor of Science in Computer Science",
+    "university": "University of the People",
+    "graduation_month": "August",
+    "graduation_year": "2027",
+    "gpa": "3.8"
+  },
+  "preferences": {
+    "target_roles": [
+      "Android Developer",
+      "Software Engineer Intern",
+      "Backend Python Developer",
+      "Mobile Engineer"
+    ],
+    "skills": [
+      "Kotlin",
+      "Android SDK",
+      "Jetpack Compose",
+      "Python",
+      "SQL",
+      "Firebase",
+      "REST APIs",
+      "Git"
+    ],
+    "years_of_experience": 1,
+    "desired_salary_usd": "24000",
+    "work_mode": ["remote"],
+    "open_to_relocation": true
+  },
+  "compliance": {
+    "legally_authorized_us": false,
+    "requires_visa_sponsorship": true,
+    "gender": "Decline to self-identify",
+    "race_ethnicity": "Decline to self-identify",
+    "veteran_status": "I am not a protected veteran",
+    "disability_status": "I do not wish to answer"
+  },
+  "projects": [
+    {
+      "name": "Example Android App",
+      "description": "A Jetpack Compose app demonstrating Kotlin, Firebase auth, and REST API integration.",
+      "url": "https://github.com/username/example-app"
+    }
+  ],
+  "files": {
+    "resume_path": "config/resume.pdf"
+  },
+  "autonomy": {
+    "auto_submit_min_score": 90,
+    "approval_min_score": 75,
+    "max_applications_per_day": 10
+  }
+}

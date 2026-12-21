@@ -1,0 +1,271 @@
+"""Async SQLite persistence layer (WAL mode, concurrent harvester+bot safe)."""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import aiosqlite
+from contextlib import asynccontextmanager
+
+from config import get_settings
+
+log = logging.getLogger(__name__)
+
+SCHEMA = """
+PRAGMA journal_mode=WAL;
+PRAGMA busy_timeout=5000;
+PRAGMA foreign_keys=ON;
+
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    external_id TEXT,
+    ats_provider TEXT,
+    company TEXT,
+    title TEXT,
+    location TEXT,
+    url TEXT UNIQUE NOT NULL,
+    apply_url TEXT NOT NULL,
+    description_raw TEXT,
+    match_score INTEGER,
+    match_reasoning TEXT,
+    drafted_answers_json TEXT,
+    status TEXT DEFAULT 'DISCOVERED',
+    screenshot_path TEXT,
+    error_log TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+CREATE INDEX IF NOT EXISTS idx_jobs_provider ON jobs(ats_provider);
+CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at);
+
+CREATE TABLE IF NOT EXISTS ats_sources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider TEXT NOT NULL,
+    company_slug TEXT NOT NULL,
+    last_scraped_at TIMESTAMP,
+    active BOOLEAN DEFAULT 1,
+    UNIQUE(provider, company_slug)
+);
+
+CREATE TABLE IF NOT EXISTS system_state (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+"""
+
+JOB_STATUSES = {
+    "DISCOVERED",
+    "FILTERED_OUT",
+    "PENDING_APPROVAL",
+    "AUTO_QUEUED",
+    "APPLIED",
+    "FAILED",
+    "SKIPPED",
+    "MANUAL_ONLY",
+}
+
+
+class Database:
+    def __init__(self, path: Path | None = None):
+        self.path = path or get_settings().db_path
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+
+    async def connect(self) -> aiosqlite.Connection:
+        conn = await aiosqlite.connect(self.path)
+        conn.row_factory = aiosqlite.Row
+        await conn.execute("PRAGMA journal_mode=WAL")
+        await conn.execute("PRAGMA busy_timeout=5000")
+        await conn.execute("PRAGMA foreign_keys=ON")
+        return conn
+
+    @asynccontextmanager
+    async def session(self):
+        """Yield an open connection, closed on exit. Safe for repeated use."""
+        conn = await self.connect()
+        try:
+            yield conn
+        finally:
+            await conn.close()
+
+    async def init(self) -> None:
+        async with self.session() as conn:
+            await conn.executescript(SCHEMA)
+            await conn.commit()
+
+    # ---------- jobs ----------
+
+    async def upsert_job(self, job: dict[str, Any]) -> int | None:
+        """Insert job if URL unseen. Returns new row id, or None if duplicate."""
+        async with self.session() as conn:
+            cur = await conn.execute(
+                """INSERT OR IGNORE INTO jobs
+                   (external_id, ats_provider, company, title, location, url,
+                    apply_url, description_raw, status)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                (
+                    job.get("external_id"),
+                    job.get("ats_provider"),
+                    job.get("company"),
+                    job.get("title"),
+                    job.get("location"),
+                    job["url"],
+                    job["apply_url"],
+                    job.get("description_raw"),
+                    job.get("status", "DISCOVERED"),
+                ),
+            )
+            await conn.commit()
+            return cur.lastrowid if cur.rowcount else None
+
+    async def get_job(self, job_id: int) -> dict[str, Any] | None:
+        async with self.session() as conn:
+            cur = await conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,))
+            row = await cur.fetchone()
+            return dict(row) if row else None
+
+    async def get_job_by_url(self, url: str) -> dict[str, Any] | None:
+        async with self.session() as conn:
+            cur = await conn.execute("SELECT * FROM jobs WHERE url=?", (url,))
+            row = await cur.fetchone()
+            return dict(row) if row else None
+
+    async def update_job(self, job_id: int, **fields: Any) -> None:
+        if not fields:
+            return
+        if "drafted_answers" in fields:
+            fields["drafted_answers_json"] = json.dumps(fields.pop("drafted_answers"))
+        fields["updated_at"] = datetime.now(timezone.utc).isoformat()
+        cols = ", ".join(f"{k}=?" for k in fields)
+        async with self.session() as conn:
+            await conn.execute(f"UPDATE jobs SET {cols} WHERE id=?", (*fields.values(), job_id))
+            await conn.commit()
+
+    async def set_status(self, job_id: int, status: str, error: str | None = None) -> None:
+        fields: dict[str, Any] = {"status": status}
+        if error is not None:
+            fields["error_log"] = error
+        await self.update_job(job_id, **fields)
+
+    async def pending_jobs(self, statuses: tuple[str, ...] | None = None) -> list[dict[str, Any]]:
+        statuses = statuses or ("PENDING_APPROVAL", "AUTO_QUEUED")
+        marks = ",".join("?" for _ in statuses)
+        async with self.session() as conn:
+            cur = await conn.execute(
+                f"SELECT * FROM jobs WHERE status IN ({marks}) ORDER BY match_score DESC",
+                statuses,
+            )
+            return [dict(r) for r in await cur.fetchall()]
+
+    async def jobs_by_status(self, status: str, limit: int = 100) -> list[dict[str, Any]]:
+        async with self.session() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM jobs WHERE status=? ORDER BY created_at DESC LIMIT ?",
+                (status, limit),
+            )
+            return [dict(r) for r in await cur.fetchall()]
+
+    async def count_today(self, status: str | None = None) -> int:
+        today = date.today().isoformat()
+        q = "SELECT COUNT(*) c FROM jobs WHERE created_at >= ?"
+        args: tuple[Any, ...] = (today,)
+        if status:
+            q += " AND status=?"
+            args += (status,)
+        async with self.session() as conn:
+            cur = await conn.execute(q, args)
+            row = await cur.fetchone()
+            return int(row["c"]) if row else 0
+
+    async def status_counts(self) -> dict[str, int]:
+        async with self.session() as conn:
+            cur = await conn.execute("SELECT status, COUNT(*) c FROM jobs GROUP BY status")
+            return {r["status"]: r["c"] for r in await cur.fetchall()}
+
+    async def provider_counts(self) -> dict[str, int]:
+        async with self.session() as conn:
+            cur = await conn.execute(
+                "SELECT ats_provider, COUNT(*) c FROM jobs GROUP BY ats_provider"
+            )
+            return {r["ats_provider"] or "unknown": r["c"] for r in await cur.fetchall()}
+
+    async def discovered_today(self) -> int:
+        return await self.count_today()
+
+    # ---------- ats_sources ----------
+
+    async def add_source(self, provider: str, slug: str) -> bool:
+        async with self.session() as conn:
+            cur = await conn.execute(
+                """INSERT OR IGNORE INTO ats_sources (provider, company_slug)
+                   VALUES (?,?)""",
+                (provider, slug),
+            )
+            await conn.commit()
+            return cur.rowcount > 0
+
+    async def active_sources(self, provider: str | None = None) -> list[dict[str, Any]]:
+        q = "SELECT * FROM ats_sources WHERE active=1"
+        args: tuple[Any, ...] = ()
+        if provider:
+            q += " AND provider=?"
+            args = (provider,)
+        async with self.session() as conn:
+            cur = await conn.execute(q, args)
+            return [dict(r) for r in await cur.fetchall()]
+
+    async def mark_source_scraped(self, source_id: int) -> None:
+        async with self.session() as conn:
+            await conn.execute(
+                "UPDATE ats_sources SET last_scraped_at=CURRENT_TIMESTAMP WHERE id=?",
+                (source_id,),
+            )
+            await conn.commit()
+
+    async def seed_sources(self, targets: dict[str, Any]) -> None:
+        for provider in ("greenhouse", "lever", "ashby"):
+            key = {"greenhouse": "greenhouse_boards", "lever": "lever_boards", "ashby": "ashby_boards"}[provider]
+            for slug in targets.get(key, []):
+                await self.add_source(provider, slug)
+
+    # ---------- system_state ----------
+
+    async def get_state(self, key: str, default: str | None = None) -> str | None:
+        async with self.session() as conn:
+            cur = await conn.execute("SELECT value FROM system_state WHERE key=?", (key,))
+            row = await cur.fetchone()
+            return row["value"] if row else default
+
+    async def set_state(self, key: str, value: str) -> None:
+        async with self.session() as conn:
+            await conn.execute(
+                "INSERT INTO system_state (key,value) VALUES (?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, value),
+            )
+            await conn.commit()
+
+    async def is_paused(self) -> bool:
+        return (await self.get_state("is_paused", "0")) == "1"
+
+    async def set_paused(self, paused: bool) -> None:
+        await self.set_state("is_paused", "1" if paused else "0")
+
+    async def applied_today_count(self) -> int:
+        return int(await self.get_state("daily_applied_count", "0") or 0)
+
+    async def record_application(self) -> int:
+        """Increment daily counter (resets on date change). Returns new count."""
+        today = date.today().isoformat()
+        last = await self.get_state("daily_count_date", "")
+        if last != today:
+            await self.set_state("daily_count_date", today)
+            await self.set_state("daily_applied_count", "0")
+        count = await self.applied_today_count() + 1
+        await self.set_state("daily_applied_count", str(count))
+        return count

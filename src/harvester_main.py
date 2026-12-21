@@ -1,0 +1,223 @@
+"""Harvester entrypoint: scheduled scraping -> rule filter -> LLM scoring -> queue.
+
+Runs every 3h via systemd timer. Discovers jobs from ATS APIs + RSS feeds,
+dedupes via SQLite, applies deterministic filters, scores survivors with the
+LLM, drafts answers, and either auto-queues (score >= 90) or marks
+PENDING_APPROVAL (75-89) for Telegram review.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import sys
+import traceback
+from pathlib import Path
+
+# ensure src/ importable when run as script
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from config import get_settings, load_profile, load_search_targets  # noqa: E402
+from database import Database  # noqa: E402
+from filters.rule_filter import RuleFilter  # noqa: E402
+from llm import get_llm_client  # noqa: E402
+from scrapers.ashby import AshbyScraper  # noqa: E402
+from scrapers.base import JobPosting  # noqa: E402
+from scrapers.discovery import discover_new_slugs  # noqa: E402
+from scrapers.greenhouse import GreenhouseScraper  # noqa: E402
+from scrapers.lever import LeverScraper  # noqa: E402
+from scrapers.rss_boards import (  # noqa: E402
+    HimalayasScraper,
+    RemotiveScraper,
+    WeWorkRemotelyScraper,
+    detect_ats,
+)
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    handlers=[
+        logging.StreamHandler(),
+        logging.FileHandler(get_settings().log_dir + "/harvester.log"),
+    ],
+)
+log = logging.getLogger("harvester")
+
+SCRAPERS = {
+    "greenhouse": GreenhouseScraper,
+    "lever": LeverScraper,
+    "ashby": AshbyScraper,
+}
+
+RSS_SCRAPERS = [RemotiveScraper, WeWorkRemotelyScraper, HimalayasScraper]
+
+
+def _alert_crash(exc: BaseException) -> None:
+    """Best-effort Telegram crash alert (sync context)."""
+    try:
+        import httpx
+
+        s = get_settings()
+        if not (s.telegram_bot_token and s.admin_telegram_id):
+            return
+        tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+        text = f"🚨 harvester crash\n<pre>{tb[-3000:]}</pre>"
+        httpx.post(
+            f"https://api.telegram.org/bot{s.telegram_bot_token}/sendMessage",
+            json={"chat_id": s.admin_telegram_id, "text": text, "parse_mode": "HTML"},
+            timeout=15,
+        )
+    except Exception:
+        pass
+
+
+async def collect_jobs(db: Database) -> list[JobPosting]:
+    """Harvest all configured boards + RSS feeds."""
+    postings: list[JobPosting] = []
+    targets = load_search_targets()
+
+    # seed static targets into ats_sources
+    await db.seed_sources(targets)
+
+    async with GreenhouseScraper(timeout=get_settings().request_timeout_seconds) as gh, \
+               LeverScraper(timeout=get_settings().request_timeout_seconds) as lv, \
+               AshbyScraper(timeout=get_settings().request_timeout_seconds) as ash:
+        scrapers = {"greenhouse": gh, "lever": lv, "ashby": ash}
+        for provider, scraper in scrapers.items():
+            sources = await db.active_sources(provider)
+            for src in sources[: get_settings().harvester_batch_limit]:
+                try:
+                    jobs = await scraper.fetch_board(src["company_slug"])
+                    postings.extend(jobs)
+                    await db.mark_source_scraped(src["id"])
+                except Exception as e:
+                    log.warning("board %s/%s failed: %s", provider, src["company_slug"], e)
+
+    # RSS feeds
+    for cls in RSS_SCRAPERS:
+        async with cls(timeout=get_settings().request_timeout_seconds) as sc:
+            try:
+                postings.extend(await sc.fetch_feed())
+            except Exception as e:
+                log.warning("RSS scraper %s failed: %s", cls.__name__, e)
+
+    # retag RSS jobs whose apply link points at a supported ATS
+    for p in postings:
+        if p.ats_provider == "rss":
+            detected = detect_ats(p.apply_url)
+            if detected != "rss":
+                p.ats_provider = detected
+    return postings
+
+
+async def run_harvest() -> dict[str, int]:
+    s = get_settings()
+    profile = load_profile()
+    db = Database()
+    await db.init()
+    llm = get_llm_client()
+    rule_filter = RuleFilter()
+
+    stats = {"fetched": 0, "duplicates": 0, "filtered": 0, "scored": 0,
+             "auto_queued": 0, "pending": 0, "manual": 0, "errors": 0}
+
+    postings = await collect_jobs(db)
+    stats["fetched"] = len(postings)
+    log.info("Harvested %d raw postings", len(postings))
+
+    # 24h discovery check
+    last_disc = await db.get_state("last_discovery", "")
+    if load_search_targets().get("discovery", {}).get("enabled") and last_disc != __import__("datetime").date.today().isoformat():
+        try:
+            await discover_new_slugs(db)
+            await db.set_state("last_discovery", __import__("datetime").date.today().isoformat())
+        except Exception as e:
+            log.warning("discovery failed: %s", e)
+
+    autonomy = profile.autonomy
+    auto_min = autonomy.auto_submit_min_score
+    appr_min = autonomy.approval_min_score
+
+    for posting in postings:
+        # dedupe
+        existing = await db.get_job_by_url(posting.url)
+        if existing:
+            stats["duplicates"] += 1
+            continue
+
+        # deterministic pre-filter
+        fr = rule_filter.evaluate(posting)
+        if not fr.passed:
+            await db.upsert_job({**posting.to_db_dict(), "status": "FILTERED_OUT"})
+            stats["filtered"] += 1
+            continue
+
+        job_id = await db.upsert_job(posting.to_db_dict())
+        if job_id is None:
+            stats["duplicates"] += 1
+            continue
+
+        # LLM scoring
+        try:
+            ev = await llm.evaluate_job(
+                company=posting.company, title=posting.title,
+                location=posting.location, ats_provider=posting.ats_provider,
+                description=posting.description_raw,
+                profile_text=profile.to_prompt_context(),
+            )
+        except Exception as e:
+            log.warning("LLM scoring failed for %s: %s", posting.url, e)
+            await db.set_status(job_id, "FAILED", f"scoring error: {e}")
+            stats["errors"] += 1
+            continue
+
+        answers = {
+            "tailored_cover_letter": ev.tailored_cover_letter,
+            "key_highlights": ev.key_highlights,
+        }
+        await db.update_job(
+            job_id,
+            match_score=ev.score,
+            match_reasoning=ev.reasoning,
+            drafted_answers=answers,
+        )
+        stats["scored"] += 1
+
+        if not ev.is_eligible_globally or ev.score < appr_min:
+            await db.set_status(job_id, "FILTERED_OUT", ev.reasoning)
+            continue
+
+        supported = posting.ats_provider in ("greenhouse", "lever", "ashby")
+        if ev.score >= auto_min and supported and posting.ats_provider in ("greenhouse", "lever", "ashby"):
+            # Tier 1: zero-touch queue (worker in bot process picks it up)
+            await db.set_status(job_id, "AUTO_QUEUED")
+            stats["auto_queued"] += 1
+        elif supported:
+            # Tier 2: pre-fill + Telegram approval gate
+            await db.set_status(job_id, "PENDING_APPROVAL")
+            stats["pending"] += 1
+        else:
+            # Tier 3: manual portal
+            await db.set_status(job_id, "MANUAL_ONLY", "complex ATS portal")
+            stats["manual"] += 1
+
+        # polite delay between LLM calls
+        await asyncio.sleep(0.3)
+
+    log.info("Harvest complete: %s", stats)
+    return stats
+
+
+async def _main() -> None:
+    try:
+        stats = await run_harvest()
+        log.info("done: %s", stats)
+    except Exception as e:
+        log.exception("harvester fatal")
+        _alert_crash(e)
+        raise
+
+
+if __name__ == "__main__":
+    asyncio.run(_main())

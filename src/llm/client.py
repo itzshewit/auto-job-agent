@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
 
-GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 
@@ -52,14 +52,16 @@ class LLMClient:
 
     async def _gemini_generate(self, system: str, user: str) -> str:
         s = get_settings()
-        url = GEMINI_URL.format(model=s.gemini_model, key=s.gemini_api_key)
+        url = GEMINI_URL.format(model=s.gemini_model)
         payload = {
             "system_instruction": {"parts": [{"text": system}]},
             "contents": [{"parts": [{"text": user}]}],
             "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"},
         }
         async with httpx.AsyncClient(timeout=self.timeout) as client:
-            r = await client.post(url, json=payload)
+            r = await client.post(
+                url, json=payload, headers={"x-goog-api-key": s.gemini_api_key}
+            )
             if r.status_code == 429:
                 raise LLMError("gemini_rate_limited")
             r.raise_for_status()

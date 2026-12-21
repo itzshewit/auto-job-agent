@@ -184,6 +184,8 @@ async def run_harvest() -> dict[str, int]:
 
     autonomy = profile.autonomy
     apply_min = autonomy.auto_apply_min_score
+    new_manual: list[dict] = []
+    new_pending: list[dict] = []
 
     # pre-rank by cheap skill/role relevance so the LLM budget is spent
     # on the best-fitting jobs first (quality > quantity)
@@ -257,16 +259,54 @@ async def run_harvest() -> dict[str, int]:
             # heuristic-scored only -> human glance on dashboard first
             await db.set_status(job_id, "PENDING_APPROVAL")
             stats["pending"] += 1
+            new_pending.append({"t": posting.title, "c": posting.company,
+                                "s": ev.score, "u": posting.apply_url})
         else:
             # complex/manual portal -> dashboard card with link + drafted answers
             await db.set_status(job_id, "MANUAL_ONLY", "unsupported ATS portal")
             stats["manual"] += 1
+            new_manual.append({"t": posting.title, "c": posting.company,
+                               "s": ev.score, "u": posting.apply_url})
 
         # polite delay between LLM calls (free-tier rate limits)
         await asyncio.sleep(s.llm_call_delay_seconds if llm.providers else 0.05)
 
     log.info("Harvest complete: %s", stats)
+    await _send_digest(stats, new_manual, new_pending)
     return stats
+
+
+async def _send_digest(stats: dict, manual: list[dict], pending: list[dict]) -> None:
+    """Telegram digest of jobs that need the human (manual portals + pending review)."""
+    s = get_settings()
+    if not (s.telegram_bot_token and s.admin_telegram_id):
+        return
+    if not manual and not pending:
+        return
+    lines = [f"🔍 Harvest done — {stats['scored']} scored, "
+             f"{stats['auto_queued']} auto-queued, {stats['filtered']} filtered out"]
+    if manual:
+        lines.append(f"\n⚠️ {len(manual)} job(s) need manual apply (unsupported portal):")
+        for j in manual[:8]:
+            lines.append(f"• {j['c']} — {j['t'][:60]}\n  {j['u']}")
+        if len(manual) > 8:
+            lines.append(f"…and {len(manual) - 8} more on the dashboard")
+    if pending:
+        top = sorted(pending, key=lambda x: x["s"], reverse=True)[:5]
+        lines.append("\n👀 Top pending review (heuristic-scored, not AI-verified):")
+        for j in top:
+            lines.append(f"• [{j['s']}] {j['c']} — {j['t'][:55]}\n  {j['u']}")
+        if len(pending) > 5:
+            lines.append(f"…{len(pending) - 5} more pending on the dashboard")
+    text = "\n".join(lines)[:4000]
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=15) as client:
+            await client.post(
+                f"https://api.telegram.org/bot{s.telegram_bot_token}/sendMessage",
+                json={"chat_id": s.admin_telegram_id, "text": text})
+    except Exception as e:
+        log.warning("digest send failed: %s", e)
 
 
 def _relevance(posting: JobPosting, profile) -> int:

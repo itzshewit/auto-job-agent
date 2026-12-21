@@ -162,6 +162,7 @@
         <button class="ghost" id="btnPause" onclick="togglePause()">⏸ Pause agent</button>
       </div>
       <div class="panel"><h2>Harvester log</h2><div class="logbox" id="log-harvester"></div></div>
+      <div class="panel"><h2>Apply worker log</h2><div class="logbox" id="log-apply_runner"></div></div>
       <div class="panel"><h2>Bot log</h2><div class="logbox" id="log-bot"></div></div>
     </div>
   </main>
@@ -195,7 +196,8 @@ document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>{
   a.classList.add('active');
   document.querySelectorAll('.tabpane').forEach(p=>p.classList.add('hidden'));
   $('#tab-'+a.dataset.tab).classList.remove('hidden');
-  ({dashboard:loadDashboard,jobs:loadJobs,applied:loadApplied,offers:loadOffers,profile:loadProfileTab,activity:loadActivity})[a.dataset.tab]();
+  const fn=({dashboard:loadDashboard,jobs:loadJobs,applied:loadApplied,offers:loadOffers,profile:loadProfileTab,activity:loadActivity})[a.dataset.tab];
+  Promise.resolve(fn()).catch(e=>toast('Load failed: '+e.message));
 });
 
 // ---------- dashboard ----------
@@ -252,8 +254,19 @@ async function tableJobs(statuses){
         <button class="small ghost" onclick="openJob(${j.id})">Detail</button></td></tr>`).join('')
     : `<tr><td colspan="7" class="muted" style="padding:24px">No jobs in this category yet.</td></tr>`);
 }
-async function setStatus(id,status){ await api(`/api/jobs/${id}/status`,{method:'POST',body:JSON.stringify({status})}); toast('Updated → '+status); loadDashboard(); }
-async function enqueueApply(id){ await api(`/api/jobs/${id}/apply`,{method:'POST'}); toast('Queued for auto-apply ⚡'); $('#jobmodal').classList.remove('open'); loadDashboard(); }
+async function setStatus(id,status){
+  await api(`/api/jobs/${id}/status`,{method:'POST',body:JSON.stringify({status})});
+  toast('Updated → '+status); loadDashboard();
+  const act=document.querySelector('nav a.active')?.dataset.tab;
+  if(act==='applied') loadApplied(); else if(act==='offers') loadOffers(); else if(act==='jobs') loadJobs();
+}
+async function enqueueApply(id){
+  await api(`/api/jobs/${id}/apply`,{method:'POST'});
+  toast('Queued for auto-apply ⚡ — pipeline will pick it up shortly');
+  $('#jobmodal').classList.remove('open'); loadDashboard();
+  const act=document.querySelector('nav a.active')?.dataset.tab;
+  if(act==='jobs') loadJobs(); else if(act==='applied') loadApplied();
+}
 
 async function openJob(id){
   const j = await api(`/api/jobs/${id}`);
@@ -338,7 +351,7 @@ async function saveProfile(){
 // ---------- activity ----------
 async function loadActivity(){
   const d = await api('/api/activity?lines=120');
-  for(const k of ['harvester','bot']){
+  for(const k of ['harvester','apply_runner','bot']){
     const el=$('#log-'+k);
     el.innerHTML = (d[k]||[]).map(l=>{
       const cls = /ERROR|Traceback|Exception|failed/i.test(l)?'err':/WARN/i.test(l)?'warn':'';
@@ -359,6 +372,8 @@ async function triggerHarvest(){
   toast(r.message||'Harvest triggered'); setTimeout(loadActivity,1500);
 }
 
+$('#fq').addEventListener('keydown',e=>{ if(e.key==='Enter') loadJobs(); });
+
 // ---------- init ----------
 (async()=>{
   // populate filter dropdowns once overview loads
@@ -370,7 +385,7 @@ async function triggerHarvest(){
     });
     Object.keys(o.provider_counts||{}).forEach(p=>$('#fprovider').insertAdjacentHTML('beforeend',`<option>${p}</option>`));
   }catch(e){ toast('API unreachable: '+e.message); }
-  loadDashboard();
+  loadDashboard().catch(e=>toast('Dashboard load failed: '+e.message));
 })();
 </script>
 </body>

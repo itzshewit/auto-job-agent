@@ -20,6 +20,85 @@ from config import get_settings, load_profile
 from llm import FormField, get_llm_client
 from scrapers.base import JobPosting
 from .form_analyzer import extract_form_fields, fields_to_llm_schema
+
+
+def default_answers(fields: list) -> dict[str, str]:
+    """Deterministic fallback form filler when no LLM key is configured."""
+    p = load_profile()
+    comp = p.compliance
+    out: dict[str, str] = {}
+    for f in fields:
+        label = (f.label or "").lower()
+        fid = f.field_id
+        val = ""
+        if any(k in label for k in ("first name", "given name")):
+            val = p.personal.first_name
+        elif any(k in label for k in ("last name", "family name", "surname")):
+            val = p.personal.last_name
+        elif "full name" in label or label.strip() == "name":
+            val = p.personal.full_name
+        elif "email" in label:
+            val = p.personal.email
+        elif "phone" in label or "mobile" in label:
+            val = p.personal.phone
+        elif "linkedin" in label:
+            val = p.personal.linkedin_url
+        elif "github" in label:
+            val = p.personal.github_url
+        elif "portfolio" in label or "website" in label:
+            val = p.personal.portfolio_url or p.personal.linkedin_url
+        elif "location" in label or "city" in label:
+            val = f"{p.personal.city}, {p.personal.country}"
+        elif "country" in label:
+            val = p.personal.country
+        elif "resume" in label or "cv" in label:
+            continue  # file inputs handled via resume_path
+        elif "authorized" in label or "authorised" in label or "work permit" in label or "eligible to work" in label:
+            val = "no" if not comp.legally_authorized_us else "yes"
+        elif "sponsor" in label or "visa" in label:
+            val = "yes" if comp.requires_visa_sponsorship else "no"
+        elif "gender" in label:
+            val = comp.gender
+        elif "race" in label or "ethnicity" in label:
+            val = comp.race_ethnicity
+        elif "veteran" in label:
+            val = comp.veteran_status
+        elif "disability" in label or "disabilit" in label:
+            val = comp.disability_status
+        elif "salary" in label or "compensation" in label or "pay" in label:
+            val = p.preferences.desired_salary_usd
+        elif f.field_type == "file":
+            continue
+        elif f.field_type == "select" and f.options:
+            val = _match_option(f.options, label, p)
+        elif f.field_type in ("radio", "checkbox") and f.options:
+            val = _match_option(f.options, label, p)
+        if val:
+            out[fid] = str(val)
+    return out
+
+
+def _match_option(options: list[str], label: str, p) -> str:
+    low = [o.lower() for o in options]
+    if "decline" in label or "self-identify" in label or "self identify" in label:
+        for o in options:
+            if "decline" in o.lower():
+                return o
+    if "authorized" in label or "eligible" in label or "permit" in label:
+        want = "yes" if p.compliance.legally_authorized_us else "no"
+        for o, l in zip(options, low):
+            if l.strip() in (want, want + ".") or l.startswith(want):
+                return o
+    if "sponsor" in label or "visa" in label:
+        want = "yes" if p.compliance.requires_visa_sponsorship else "no"
+        for o, l in zip(options, low):
+            if l.strip().startswith(want):
+                return o
+    if "country" in label:
+        for o, l in zip(options, low):
+            if p.personal.country.lower() in l:
+                return o
+    return options[0] if options else ""
 from .handlers import AshbyHandler, GreenhouseHandler, LeverHandler
 from .handlers._common import human_delay
 
@@ -70,6 +149,8 @@ class ApplyEngine:
         if not llm_fields:
             return {}
         context = f"Applying to {job.company} — {job.title} ({job.location})"
+        if not get_llm_client().providers:
+            return default_answers(llm_fields)
         return await get_llm_client().answer_form_fields(
             llm_fields, job_context=context
         )

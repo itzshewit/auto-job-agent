@@ -39,9 +39,12 @@ class LLMClient:
         s = get_settings()
         self.timeout = s.llm_timeout_seconds
         self.providers: list[str] = []
-        if s.gemini_api_key:
+        def _real(key: str) -> bool:
+            return bool(key) and "your-" not in key and "placeholder" not in key.lower()
+
+        if _real(s.gemini_api_key):
             self.providers.append("gemini")
-        if s.groq_api_key:
+        if _real(s.groq_api_key):
             self.providers.append("groq")
         if not self.providers:
             log.warning("No LLM API keys configured; LLM features disabled.")

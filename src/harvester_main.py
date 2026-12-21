@@ -158,14 +158,20 @@ async def run_harvest() -> dict[str, int]:
             stats["duplicates"] += 1
             continue
 
-        # LLM scoring
+        # LLM scoring (falls back to keyword heuristic when no API key set)
         try:
-            ev = await llm.evaluate_job(
-                company=posting.company, title=posting.title,
-                location=posting.location, ats_provider=posting.ats_provider,
-                description=posting.description_raw,
-                profile_text=profile.to_prompt_context(),
-            )
+            if llm.providers:
+                ev = await llm.evaluate_job(
+                    company=posting.company, title=posting.title,
+                    location=posting.location, ats_provider=posting.ats_provider,
+                    description=posting.description_raw,
+                    profile_text=profile.to_prompt_context(),
+                )
+            else:
+                from heuristic_scorer import heuristic_evaluate
+
+                log.info("No LLM keys — using heuristic scorer for %s", posting.url)
+                ev = heuristic_evaluate(posting, profile)
         except Exception as e:
             log.warning("LLM scoring failed for %s: %s", posting.url, e)
             await db.set_status(job_id, "FAILED", f"scoring error: {e}")

@@ -83,6 +83,21 @@ deploy/            systemd units, logrotate, install.sh
 tests/             pytest suite (filters, db, scrapers, form analyzer)
 ```
 
+## Web dashboard
+
+A live dashboard is included (`src/webapp.py` + `web/index.html`, FastAPI + vanilla JS, zero build step, $0).
+
+- **Dashboard** — scrape counts, pending approvals, daily apply cap, pause state
+- **Jobs** — full pipeline table with status/ATS/search filters, match scores, reasoning, screenshots, form-answer drafts
+- **Applied / Offers** — track submissions; mark jobs as `INTERVIEW` or `OFFER`
+- **Profile** — edit everything the agent knows about you (personal info, skills, target roles, experience, compliance answers). Saved to `config/profile.json`, picked up on next run
+- **Activity** — live log tail, "Run harvest now" button, pause/resume
+
+Run locally: `.venv/bin/python -m uvicorn webapp:app --app-dir src --port 8000`
+On the server it runs as `job-web.service` (binds 127.0.0.1 — reach it via
+`ssh -L 8000:localhost:8000 user@server` or put it behind Caddy/nginx).
+Set `WEB_TOKEN` in `.env` to require an auth token in the dashboard.
+
 ## Commands (Telegram)
 
 `/start` `/status` `/stats` `/scan` `/pause` `/resume`

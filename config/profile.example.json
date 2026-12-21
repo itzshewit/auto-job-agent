@@ -56,6 +56,18 @@
       "url": "https://github.com/username/example-app"
     }
   ],
+  "experience": [
+    {
+      "title": "App Developer",
+      "company": "Company Name",
+      "start": "Month Year",
+      "end": "Present",
+      "description": "What you built/did, technologies used."
+    }
+  ],
+  "certifications": [
+    "Certification Name — Issuer"
+  ],
   "files": {
     "resume_path": "config/resume.pdf"
   },

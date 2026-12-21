@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>auto-job-agent</title>
+<style>
+  :root {
+    --bg: #f4f6fb; --card: #ffffff; --ink: #1a2233; --muted: #6b7689;
+    --accent: #4f6ef7; --accent2: #22c55e; --warn: #f59e0b; --bad: #ef4444;
+    --line: #e6eaf2; --radius: 14px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--ink); }
+  .layout { display: flex; min-height: 100vh; }
+  aside { width: 230px; background: #10182b; color: #cdd6ea; padding: 26px 16px; flex-shrink: 0; }
+  aside .brand { font-size: 18px; font-weight: 700; color: #fff; padding: 0 12px 22px; letter-spacing: .3px; }
+  aside .brand span { color: var(--accent); }
+  nav a { display: block; padding: 11px 14px; border-radius: 10px; color: #aab6cf;
+          text-decoration: none; font-size: 14.5px; margin-bottom: 4px; cursor: pointer; }
+  nav a:hover { background: #1b2742; color: #fff; }
+  nav a.active { background: var(--accent); color: #fff; }
+  aside .foot { position: absolute; bottom: 20px; left: 16px; font-size: 12px; color: #5f6c8a; }
+  main { flex: 1; padding: 30px 34px; max-width: 1200px; }
+  h1 { font-size: 24px; margin-bottom: 4px; }
+  .sub { color: var(--muted); font-size: 14px; margin-bottom: 24px; }
+  .grid { display: grid; gap: 16px; }
+  .cards { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); margin-bottom: 26px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
+  .card .num { font-size: 30px; font-weight: 800; }
+  .card .lbl { font-size: 12.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; margin-top: 2px; }
+  .card.green .num { color: var(--accent2); } .card.blue .num { color: var(--accent); }
+  .card.amber .num { color: var(--warn); } .card.red .num { color: var(--bad); }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; margin-bottom: 20px; }
+  .panel h2 { font-size: 16px; margin-bottom: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase;
+       letter-spacing: .5px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:hover td { background: #f8faff; }
+  .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+  .pill.DISCOVERED { background:#e0e7ff; color:#3730a3; } .pill.FILTERED_OUT { background:#f1f5f9; color:#64748b; }
+  .pill.PENDING_APPROVAL { background:#fef3c7; color:#92400e; } .pill.AUTO_QUEUED { background:#dbeafe; color:#1e40af; }
+  .pill.APPLIED { background:#dcfce7; color:#166534; } .pill.FAILED { background:#fee2e2; color:#991b1b; }
+  .pill.SKIPPED, .pill.REJECTED { background:#f1f5f9; color:#64748b; }
+  .pill.MANUAL_ONLY { background:#ede9fe; color:#5b21b6; } .pill.OFFER { background:#fef9c3; color:#854d0e; }
+  .pill.INTERVIEW { background:#cffafe; color:#155e75; }
+  .score { font-weight: 700; } .score.hi { color: var(--accent2); } .score.mid { color: var(--warn); } .score.lo { color: var(--bad); }
+  button { background: var(--accent); color: #fff; border: none; border-radius: 9px; padding: 9px 16px;
+           font-size: 13.5px; font-weight: 600; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+  button.danger { background: var(--bad); } button.small { padding: 4px 10px; font-size: 12px; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  input, select, textarea { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px;
+           font-size: 14px; font-family: inherit; background: #fff; }
+  input:focus, select:focus, textarea:focus { outline: 2px solid #c7d2fe; border-color: var(--accent); }
+  label { font-size: 12.5px; font-weight: 600; color: var(--muted); display: block; margin: 12px 0 4px; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 20px; }
+  .tabs button { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+  .tabs button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .logbox { background: #0d1526; color: #9fe6a0; font-family: 'Cascadia Code', Consolas, monospace;
+            font-size: 12px; padding: 14px; border-radius: 10px; max-height: 480px; overflow: auto; white-space: pre-wrap; }
+  .logbox .err { color: #ff8a8a; } .logbox .warn { color: #ffd479; }
+  .modal-bg { position: fixed; inset: 0; background: rgba(10,15,30,.55); display: none; align-items: center; justify-content: center; z-index: 50; }
+  .modal-bg.open { display: flex; }
+  .modal { background: #fff; border-radius: var(--radius); padding: 26px; width: min(860px, 94vw); max-height: 88vh; overflow: auto; }
+  .kv { display: grid; grid-template-columns: 170px 1fr; gap: 6px 14px; font-size: 14px; }
+  .kv b { color: var(--muted); font-weight: 600; }
+  .hidden { display: none !important; }
+  .toast { position: fixed; bottom: 24px; right: 24px; background: #10182b; color: #fff; padding: 12px 18px;
+           border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .3s; z-index: 99; }
+  .toast.show { opacity: 1; }
+  .shot { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); margin-top: 10px; }
+  a { color: var(--accent); }
+  .muted { color: var(--muted); font-size: 13px; }
+  .badge-live { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--accent2); font-weight:600;}
+  .badge-live::before { content:''; width:8px; height:8px; border-radius:50%; background:var(--accent2); animation:pulse 1.6s infinite; }
+  @keyframes pulse { 50% { opacity:.35; } }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">auto<span>job</span>agent</div>
+    <nav>
+      <a data-tab="dashboard" class="active">◈ Dashboard</a>
+      <a data-tab="jobs">◉ Jobs</a>
+      <a data-tab="applied">✓ Applied</a>
+      <a data-tab="offers">★ Offers</a>
+      <a data-tab="profile">☺ Profile</a>
+      <a data-tab="activity">≣ Activity</a>
+    </nav>
+    <div class="foot" id="sysfoot"></div>
+  </aside>
+  <main>
+    <div id="tab-dashboard" class="tabpane">
+      <h1>Dashboard</h1>
+      <div class="sub" id="dashsub"></div>
+      <div class="grid cards" id="statcards"></div>
+      <div class="panel"><h2>Top pending approvals</h2><div id="pendinglist"></div></div>
+    </div>
+
+    <div id="tab-jobs" class="tabpane hidden">
+      <h1>Job Pipeline</h1>
+      <div class="sub">All discovered positions and their current status.</div>
+      <div class="row" style="margin-bottom:14px">
+        <select id="fstatus" style="width:auto;min-width:170px"><option value="">All statuses</option></select>
+        <select id="fprovider" style="width:auto;min-width:140px"><option value="">All ATS</option></select>
+        <input id="fq" placeholder="Search company / title…" style="max-width:280px">
+        <button class="ghost" onclick="loadJobs()">Filter</button>
+      </div>
+      <div class="panel" style="padding:0;overflow:auto"><table id="jobstable"></table></div>
+    </div>
+
+    <div id="tab-applied" class="tabpane hidden">
+      <h1>Applied Jobs</h1>
+      <div class="sub">Applications submitted or queued by the agent.</div>
+      <div class="panel" style="padding:0;overflow:auto"><table id="appliedtable"></table></div>
+    </div>
+
+    <div id="tab-offers" class="tabpane hidden">
+      <h1>Offers &amp; Interviews</h1>
+      <div class="sub">Mark promising applications as Interview or Offer.</div>
+      <div class="panel" style="padding:0;overflow:auto"><table id="offerstable"></table></div>
+    </div>
+
+    <div id="tab-profile" class="tabpane hidden">
+      <h1>My Profile</h1>
+      <div class="sub">This is exactly what the agent uses to score jobs and fill forms. Changes apply to the next run.</div>
+      <div class="panel" id="profileform"></div>
+      <div class="row"><button onclick="saveProfile()">Save profile</button><span class="muted" id="profilesave"></span></div>
+    </div>
+
+    <div id="tab-activity" class="tabpane hidden">
+      <h1>Agent Activity</h1>
+      <div class="sub">Live tail of harvester and bot logs.</div>
+      <div class="row" style="margin-bottom:14px">
+        <button class="ghost" onclick="loadActivity()">↻ Refresh</button>
+        <button class="ghost" id="btnHarvest" onclick="triggerHarvest()">▶ Run harvest now</button>
+        <button class="ghost" id="btnPause" onclick="togglePause()">⏸ Pause agent</button>
+      </div>
+      <div class="panel"><h2>Harvester log</h2><div class="logbox" id="log-harvester"></div></div>
+      <div class="panel"><h2>Bot log</h2><div class="logbox" id="log-bot"></div></div>
+    </div>
+  </main>
+</div>
+
+<div class="modal-bg" id="jobmodal"><div class="modal" id="jobmodalbody"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+let PROFILE = null, OVERVIEW = null;
+
+function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),2600); }
+
+async function api(path, opts={}){
+  const token = localStorage.getItem('aja_token') || '';
+  opts.headers = {...(opts.headers||{}), 'X-Auth-Token': token, 'Content-Type':'application/json'};
+  const r = await fetch(path, opts);
+  if(r.status===401){ const t=prompt('Dashboard token (WEB_TOKEN):'); if(t){localStorage.setItem('aja_token',t); return api(path,opts);} throw new Error('unauthorized'); }
+  if(!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+
+// ---------- tabs ----------
+document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>{
+  document.querySelectorAll('nav a').forEach(x=>x.classList.remove('active'));
+  a.classList.add('active');
+  document.querySelectorAll('.tabpane').forEach(p=>p.classList.add('hidden'));
+  $('#tab-'+a.dataset.tab).classList.remove('hidden');
+  ({dashboard:loadDashboard,jobs:loadJobs,applied:loadApplied,offers:loadOffers,profile:loadProfileTab,activity:loadActivity})[a.dataset.tab]();
+});
+
+// ---------- dashboard ----------
+async function loadDashboard(){
+  OVERVIEW = await api('/api/overview');
+  const o=OVERVIEW;
+  $('#dashsub').textContent = `Last harvest: ${o.last_harvest || 'never'} · Mode: ${o.dry_run?'DRY-RUN':'LIVE'} · LLM: ${o.llm_enabled?'enabled':'heuristic fallback'}`;
+  $('#statcards').innerHTML = `
+    <div class="card blue"><div class="num">${o.scraped_today}</div><div class="lbl">Scraped today</div></div>
+    <div class="card amber"><div class="num">${o.pending_approvals}</div><div class="lbl">Pending approval</div></div>
+    <div class="card green"><div class="num">${o.applied_today}/${o.max_applications_per_day}</div><div class="lbl">Applied today</div></div>
+    <div class="card"><div class="num">${o.paused?'⏸':'▶️'}</div><div class="lbl">${o.paused?'Paused':'Running'}</div></div>`;
+  const pend = await api('/api/jobs?status=PENDING_APPROVAL&limit=8');
+  $('#pendinglist').innerHTML = pend.jobs.length ? `<table><tr><th>Score</th><th>Company</th><th>Role</th><th>Location</th><th></th></tr>` +
+    pend.jobs.map(j=>`<tr><td class="score ${cls(j.match_score)}">${j.match_score??'—'}</td>
+      <td><b>${esc(j.company)}</b></td><td>${esc(j.title)}</td><td class="muted">${esc(j.location||'Remote')}</td>
+      <td><button class="small" onclick="openJob(${j.id})">Review</button></td></tr>`).join('') + '</table>'
+    : '<p class="muted">Nothing waiting for approval right now.</p>';
+  $('#sysfoot').textContent = 'auto-job-agent · dashboard';
+}
+function cls(s){ return s==null?'': s>=90?'hi': s>=75?'mid':'lo'; }
+function esc(s){ return (s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+
+// ---------- jobs ----------
+async function loadJobs(){
+  const st=$('#fstatus').value, pv=$('#fprovider').value, q=$('#fq').value;
+  const d = await api(`/api/jobs?limit=200${st?`&status=${st}`:''}${pv?`&provider=${pv}`:''}${q?`&q=${encodeURIComponent(q)}`:''}`);
+  $('#jobstable').innerHTML = `<tr><th>Score</th><th>Company</th><th>Role</th><th>Location</th><th>ATS</th><th>Status</th><th>Found</th><th></th></tr>` +
+    d.jobs.map(j=>`<tr>
+      <td class="score ${cls(j.match_score)}">${j.match_score??'—'}</td>
+      <td><b>${esc(j.company)}</b></td><td>${esc(j.title)}</td>
+      <td class="muted">${esc(j.location||'Remote')}</td><td>${esc(j.ats_provider)}</td>
+      <td><span class="pill ${j.status}">${j.status}</span></td>
+      <td class="muted">${(j.created_at||'').slice(0,10)}</td>
+      <td><button class="small ghost" onclick="openJob(${j.id})">Open</button></td></tr>`).join('');
+}
+async function loadApplied(){ tableJobs('APPLIED,AUTO_QUEUED'); }
+async function loadOffers(){ tableJobs('OFFER,INTERVIEW'); }
+async function tableJobs(statuses){
+  let rows=[];
+  for(const st of statuses.split(',')){
+    const d = await api(`/api/jobs?status=${st}&limit=200`); rows = rows.concat(d.jobs);
+  }
+  rows.sort((a,b)=>(b.match_score||0)-(a.match_score||0));
+  const el = statuses.includes('OFFER')? '#offerstable':'#appliedtable';
+  $(el).innerHTML = `<tr><th>Score</th><th>Company</th><th>Role</th><th>Location</th><th>Status</th><th>Apply link</th><th>Actions</th></tr>` +
+    (rows.length? rows.map(j=>`<tr>
+      <td class="score ${cls(j.match_score)}">${j.match_score??'—'}</td>
+      <td><b>${esc(j.company)}</b></td><td>${esc(j.title)}</td><td class="muted">${esc(j.location||'Remote')}</td>
+      <td><span class="pill ${j.status}">${j.status}</span></td>
+      <td><a href="${j.apply_url}" target="_blank">apply ↗</a></td>
+      <td class="row" style="gap:4px">
+        ${j.status==='APPLIED'?`<button class="small" onclick="setStatus(${j.id},'OFFER')">★ Offer</button><button class="small ghost" onclick="setStatus(${j.id},'INTERVIEW')">Interview</button>`:''}
+        <button class="small ghost" onclick="openJob(${j.id})">Detail</button></td></tr>`).join('')
+    : `<tr><td colspan="7" class="muted" style="padding:24px">No jobs in this category yet.</td></tr>`);
+}
+async function setStatus(id,status){ await api(`/api/jobs/${id}/status`,{method:'POST',body:JSON.stringify({status})}); toast('Updated → '+status); loadDashboard(); }
+
+async function openJob(id){
+  const j = await api(`/api/jobs/${id}`);
+  const ans = j.drafted_answers||{};
+  $('#jobmodalbody').innerHTML = `
+    <div class="row" style="justify-content:space-between">
+      <h2 style="margin:0">${esc(j.company)} — ${esc(j.title)}</h2>
+      <button class="ghost small" onclick="$('#jobmodal').classList.remove('open')">✕</button></div>
+    <div class="kv" style="margin:14px 0">
+      <b>Status</b><span><span class="pill ${j.status}">${j.status}</span></span>
+      <b>Score</b><span class="score ${cls(j.match_score)}">${j.match_score??'—'}/100</span>
+      <b>Location</b><span>${esc(j.location||'Remote')}</span>
+      <b>ATS</b><span>${esc(j.ats_provider)}</span>
+      <b>Apply URL</b><span><a href="${j.apply_url}" target="_blank">${esc(j.apply_url)}</a></span>
+      <b>Match reasoning</b><span>${esc(j.match_reasoning||'—')}</span>
+      ${j.error_log?`<b>Error</b><span style="color:var(--bad)">${esc(j.error_log)}</span>`:''}
+    </div>
+    ${ans.tailored_cover_letter?`<h2>Cover letter draft</h2><p style="white-space:pre-wrap;font-size:14px;background:#f8faff;padding:12px;border-radius:10px">${esc(ans.tailored_cover_letter)}</p>`:''}
+    ${ans.key_highlights?`<h2>Highlights</h2><ul style="font-size:14px;padding-left:20px">${(ans.key_highlights||[]).map(h=>`<li>${esc(h)}</li>`).join('')}</ul>`:''}
+    ${ans.answers?`<h2>Form answers</h2><pre style="font-size:12.5px;background:#0d1526;color:#cdd6ea;padding:12px;border-radius:10px;overflow:auto">${esc(JSON.stringify(ans.answers,null,2))}</pre>`:''}
+    ${j.screenshot_path?`<h2>Screenshot</h2><img class="shot" src="/screenshots/${encodeURI(j.screenshot_path.split('/screenshots/')[1]||j.screenshot_path)}" onerror="this.style.display='none'">`:''}
+    <div class="row" style="margin-top:16px">
+      ${['PENDING_APPROVAL','DISCOVERED','AUTO_QUEUED'].includes(j.status)?`<button onclick="setStatus(${j.id},'SKIPPED');$('#jobmodal').classList.remove('open')">✕ Skip</button>`:''}
+      ${j.status==='APPLIED'?`<button onclick="setStatus(${j.id},'OFFER')">★ Mark as Offer</button><button class="ghost" onclick="setStatus(${j.id},'INTERVIEW')">Mark Interview</button>`:''}
+      <button class="ghost" onclick="window.open('${j.apply_url}','_blank')">Open apply page ↗</button>
+    </div>`;
+  $('#jobmodal').classList.add('open');
+}
+$('#jobmodal').onclick=e=>{ if(e.target.id==='jobmodal') e.target.classList.remove('open'); };
+
+// ---------- profile ----------
+const PROFILE_FIELDS = [
+  ['personal','first_name','First name'],['personal','last_name','Last name'],['personal','full_name','Full name'],
+  ['personal','email','Email'],['personal','phone','Phone'],['personal','city','City'],['personal','country','Country'],
+  ['personal','timezone','Timezone'],['personal','linkedin_url','LinkedIn URL'],['personal','github_url','GitHub URL'],['personal','portfolio_url','Portfolio URL'],
+  ['education','degree','Degree'],['education','university','University'],['education','graduation_month','Grad month'],
+  ['education','graduation_year','Grad year'],['education','gpa','GPA'],
+  ['preferences','years_of_experience','Years of experience'],['preferences','desired_salary_usd','Desired salary (USD)'],
+];
+async function loadProfileTab(){
+  PROFILE = await api('/api/profile');
+  let html = '<h2>Personal & education</h2><div style="display:grid;grid-template-columns:1fr 1fr;gap:0 18px">';
+  for(const [sec,k,label] of PROFILE_FIELDS){
+    const v = (PROFILE[sec]&&PROFILE[sec][k])??'';
+    html += `<div><label>${label}</label><input data-sec="${sec}" data-key="${k}" value="${esc(v)}"></div>`;
+  }
+  html += '</div><h2>Skills</h2><label>Comma-separated skills (used for matching & form answers)</label>'+
+    `<input id="pf-skills" value="${esc((PROFILE.preferences?.skills||[]).join(', '))}">`+
+    '<h2>Target roles</h2><label>Comma-separated</label>'+
+    `<input id="pf-roles" value="${esc((PROFILE.preferences?.target_roles||[]).join(', '))}">`+
+    '<h2>Work mode</h2><label>Comma-separated (remote, hybrid, on-site)</label>'+
+    `<input id="pf-mode" value="${esc((PROFILE.preferences?.work_mode||[]).join(', '))}">`+
+    '<h2>Compliance (EEO / work auth)</h2><div style="display:grid;grid-template-columns:1fr 1fr;gap:0 18px">';
+  for(const [k,label] of [['legally_authorized_us','Legally authorized to work (US) — true/false'],['requires_visa_sponsorship','Requires visa sponsorship — true/false'],['gender','Gender'],['race_ethnicity','Race/Ethnicity'],['veteran_status','Veteran status'],['disability_status','Disability status']]){
+    const v = PROFILE.compliance?.[k];
+    const val = typeof v==='boolean'? String(v) : (v??'');
+    html += `<div><label>${label}</label><input data-csec="compliance" data-ckey="${k}" value="${esc(val)}"></div>`;
+  }
+  html += '</div><h2>Experience</h2><label>JSON array of {title, company, start, end, description}</label>'+
+    `<textarea id="pf-experience" rows="6" style="font-family:Consolas,monospace;font-size:12.5px">${esc(JSON.stringify(PROFILE.experience||[],null,2))}</textarea>`+
+    '<h2>Projects</h2><label>JSON array of {name, description, url}</label>'+
+    `<textarea id="pf-projects" rows="5" style="font-family:Consolas,monospace;font-size:12.5px">${esc(JSON.stringify(PROFILE.projects||[],null,2))}</textarea>`;
+  $('#profileform').innerHTML = html;
+}
+async function saveProfile(){
+  const p = JSON.parse(JSON.stringify(PROFILE));
+  document.querySelectorAll('#profileform [data-sec]').forEach(i=>{ p[i.dataset.sec][i.dataset.key]=i.value; });
+  document.querySelectorAll('#profileform [data-csec]').forEach(i=>{
+    let v=i.value; if(v==='true')v=true; if(v==='false')v=false; p[i.dataset.csec][i.dataset.ckey]=v;
+  });
+  p.preferences.skills = $('#pf-skills').value.split(',').map(s=>s.trim()).filter(Boolean);
+  p.preferences.target_roles = $('#pf-roles').value.split(',').map(s=>s.trim()).filter(Boolean);
+  p.preferences.work_mode = $('#pf-mode').value.split(',').map(s=>s.trim()).filter(Boolean);
+  try{ p.experience = JSON.parse($('#pf-experience').value||'[]'); }catch(e){ toast('Experience JSON invalid'); return; }
+  try{ p.projects = JSON.parse($('#pf-projects').value||'[]'); }catch(e){ toast('Projects JSON invalid'); return; }
+  await api('/api/profile',{method:'PUT',body:JSON.stringify(p)});
+  $('#profilesave').textContent='✓ Saved — next harvest will use this.';
+  setTimeout(()=>$('#profilesave').textContent='',4000);
+}
+
+// ---------- activity ----------
+async function loadActivity(){
+  const d = await api('/api/activity?lines=120');
+  for(const k of ['harvester','bot']){
+    const el=$('#log-'+k);
+    el.innerHTML = (d[k]||[]).map(l=>{
+      const cls = /ERROR|Traceback|Exception|failed/i.test(l)?'err':/WARN/i.test(l)?'warn':'';
+      return `<span class="${cls}">${esc(l)}</span>`;
+    }).join('\n') || '<span class="muted">no logs yet</span>';
+    el.scrollTop = el.scrollHeight;
+  }
+  OVERVIEW = await api('/api/overview');
+  $('#btnPause').textContent = OVERVIEW.paused ? '▶ Resume agent' : '⏸ Pause agent';
+}
+async function togglePause(){
+  const paused = OVERVIEW?.paused;
+  await api(paused?'/api/resume':'/api/pause',{method:'POST'});
+  toast(paused?'Agent resumed':'Agent paused'); loadActivity();
+}
+async function triggerHarvest(){
+  const r = await api('/api/harvest',{method:'POST'});
+  toast(r.message||'Harvest triggered'); setTimeout(loadActivity,1500);
+}
+
+// ---------- init ----------
+(async()=>{
+  // populate filter dropdowns once overview loads
+  try{
+    const o = await api('/api/overview'); OVERVIEW=o;
+    const sc = new Set(Object.keys(o.status_counts||{}));
+    ['DISCOVERED','FILTERED_OUT','PENDING_APPROVAL','AUTO_QUEUED','APPLIED','FAILED','SKIPPED','MANUAL_ONLY','OFFER','INTERVIEW'].forEach(s=>{
+      if(sc.has(s)) $('#fstatus').insertAdjacentHTML('beforeend',`<option>${s}</option>`);
+    });
+    Object.keys(o.provider_counts||{}).forEach(p=>$('#fprovider').insertAdjacentHTML('beforeend',`<option>${p}</option>`));
+  }catch(e){ toast('API unreachable: '+e.message); }
+  loadDashboard();
+})();
+</script>
+</body>
+</html>

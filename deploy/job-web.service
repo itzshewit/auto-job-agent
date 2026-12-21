@@ -1,0 +1,16 @@
+[Unit]
+Description=auto-job-agent web dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jobagent
+WorkingDirectory=/opt/auto-job-agent
+EnvironmentFile=/opt/auto-job-agent/.env
+ExecStart=/opt/auto-job-agent/.venv/bin/python -m uvicorn webapp:app --host 127.0.0.1 --port 8000 --app-dir src
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

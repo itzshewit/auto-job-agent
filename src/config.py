@@ -32,6 +32,8 @@ class Settings(BaseSettings):
 
     dry_run: bool = False
     headless: bool = True
+    web_token: str = ""
+    web_port: int = 8000
     max_applications_per_day: int = 10
     harvester_batch_limit: int = 50
     request_timeout_seconds: int = 30
@@ -105,11 +107,15 @@ class Autonomy(BaseModel):
 
 
 class Profile(BaseModel):
+    model_config = {"extra": "allow"}
+
     personal: Personal = Field(default_factory=Personal)
     education: Education = Field(default_factory=Education)
+    experience: list[dict[str, Any]] = Field(default_factory=list)
     preferences: Preferences = Field(default_factory=Preferences)
     compliance: Compliance = Field(default_factory=Compliance)
     projects: list[Project] = Field(default_factory=list)
+    certifications: list[str] = Field(default_factory=list)
     files: dict[str, str] = Field(default_factory=dict)
     autonomy: Autonomy = Field(default_factory=Autonomy)
 

@@ -46,10 +46,10 @@ mkdir -p data logs screenshots
 chown -R "$APP_USER:$APP_USER" "$APP_DIR"
 
 echo "==> Installing systemd units"
-cp deploy/job-harvester.service deploy/job-harvester.timer deploy/job-bot.service /etc/systemd/system/
+cp deploy/job-harvester.service deploy/job-harvester.timer deploy/job-bot.service deploy/job-web.service /etc/systemd/system/
 cp deploy/logrotate.conf /etc/logrotate.d/auto-job-agent
 systemctl daemon-reload
-systemctl enable --now job-harvester.timer job-bot.service
+systemctl enable --now job-harvester.timer job-bot.service job-web.service
 
 echo "==> Done."
 echo "    Edit $APP_DIR/.env (tokens) and $APP_DIR/config/profile.json (your details)."

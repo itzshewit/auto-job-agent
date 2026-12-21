@@ -9,3 +9,6 @@ screenshots/**/*.png
 config/profile.json
 config/resume.pdf
 .pytest_cache/
+state/
+deploy/oracle_key*
+*.pem

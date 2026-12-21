@@ -1,0 +1,185 @@
+"""Headless auto-apply runner for scheduled (GitHub Actions) execution.
+
+Drains AUTO_QUEUED jobs through the Playwright engine without the Telegram
+polling bot. Sends plain-HTTP Telegram receipts (sendMessage/sendPhoto) so
+notifications keep working in cron contexts. Respects pause state, the daily
+application cap, and a wall-clock budget so a run never exceeds the job limit.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import sys
+import time
+import traceback
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import httpx  # noqa: E402
+
+from bot.handlers import get_engine  # noqa: E402
+from config import get_settings  # noqa: E402
+from database import Database  # noqa: E402
+from scrapers.base import JobPosting  # noqa: E402
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    handlers=[
+        logging.StreamHandler(),
+        logging.FileHandler(get_settings().log_dir + "/apply_runner.log"),
+    ],
+)
+log = logging.getLogger("apply_runner")
+
+# wall-clock budget: leave margin inside the Actions job timeout
+MAX_RUN_SECONDS = int(os.environ.get("APPLY_RUN_SECONDS", "1500"))
+MAX_APPLIES = int(os.environ.get("APPLY_MAX_PER_RUN", "12"))
+
+
+def _row_to_posting(row: dict) -> JobPosting:
+    return JobPosting(
+        external_id=row.get("external_id") or "",
+        ats_provider=row.get("ats_provider") or "other",
+        company=row.get("company") or "",
+        title=row.get("title") or "",
+        location=row.get("location") or "",
+        url=row.get("url") or "",
+        apply_url=row.get("apply_url") or row.get("url") or "",
+        description_raw=row.get("description_raw") or "",
+    )
+
+
+def _parse_answers(row: dict) -> dict | None:
+    raw = row.get("drafted_answers_json")
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return None
+    if isinstance(data, dict):
+        if isinstance(data.get("answers"), dict):
+            return data["answers"]
+        return {k: v for k, v in data.items() if isinstance(v, str)}
+    return None
+
+
+async def _tg_send(text: str, photo_path: str | None = None) -> None:
+    """Fire-and-forget Telegram notification via plain Bot API HTTP."""
+    s = get_settings()
+    if not (s.telegram_bot_token and s.admin_telegram_id):
+        return
+    base = f"https://api.telegram.org/bot{s.telegram_bot_token}"
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            if photo_path and Path(photo_path).exists():
+                with open(photo_path, "rb") as f:
+                    await client.post(
+                        f"{base}/sendPhoto",
+                        data={"chat_id": s.admin_telegram_id, "caption": text[:1024]},
+                        files={"photo": f},
+                    )
+            else:
+                await client.post(
+                    f"{base}/sendMessage",
+                    json={"chat_id": s.admin_telegram_id, "text": text[:4000]},
+                )
+    except Exception as e:
+        log.warning("telegram send failed: %s", e)
+
+
+async def _receipt(job: dict, header: str, shot: str | None) -> None:
+    score = job.get("match_score") or "?"
+    text = (
+        f"{header}\n\n"
+        f"💼 {job.get('title')} @ {job.get('company')}\n"
+        f"📍 {job.get('location') or 'Remote'}  •  Match: {score}/100\n"
+        f"🔗 {job.get('apply_url') or job.get('url')}"
+    )
+    await _tg_send(text, shot)
+
+
+async def run() -> dict[str, int]:
+    s = get_settings()
+    db = Database()
+    await db.init()
+    engine = get_engine()
+    stats = {"applied": 0, "manual": 0, "failed": 0, "skipped": 0}
+    started = time.monotonic()
+
+    while True:
+        if time.monotonic() - started > MAX_RUN_SECONDS:
+            log.info("time budget reached")
+            break
+        if stats["applied"] + stats["manual"] + stats["failed"] >= MAX_APPLIES:
+            log.info("per-run apply cap reached")
+            break
+        if await db.is_paused():
+            log.info("system paused — stopping")
+            break
+        if await db.applied_today_count() >= s.max_applications_per_day:
+            log.info("daily cap reached")
+            break
+
+        queued = await db.jobs_by_status("AUTO_QUEUED", limit=1)
+        if not queued:
+            break
+        job = queued[0]
+        posting = _row_to_posting(job)
+        log.info("Auto-applying: %s @ %s", job["title"], job["company"])
+
+        try:
+            result = await engine.apply(posting, answers=_parse_answers(job))
+        except Exception as e:
+            log.exception("apply crashed for job %s", job["id"])
+            await db.update_job(job["id"], status="FAILED",
+                                error_log=f"runner exception: {e}"[:500])
+            stats["failed"] += 1
+            continue
+
+        shot = result.screenshot_path or ""
+        if result.success and result.status == "APPLIED":
+            await db.record_application()
+            await db.update_job(job["id"], status="APPLIED",
+                                screenshot_path=shot, error_log=result.error)
+            await _receipt(await db.get_job(job["id"]) or job, "✅ Applied", shot)
+            stats["applied"] += 1
+        elif result.status == "MANUAL_ONLY":
+            await db.update_job(job["id"], status="MANUAL_ONLY",
+                                error_log=result.error, screenshot_path=shot)
+            await _receipt(await db.get_job(job["id"]) or job,
+                           f"⚠️ Manual needed: {result.error}", shot)
+            stats["manual"] += 1
+        elif result.status == "DRY_RUN_OK":
+            await db.update_job(job["id"], status="PENDING_APPROVAL",
+                                screenshot_path=shot)
+            stats["skipped"] += 1
+        else:
+            await db.update_job(job["id"], status="FAILED",
+                                error_log=result.error, screenshot_path=shot)
+            stats["failed"] += 1
+
+        await asyncio.sleep(3)
+
+    log.info("apply runner done: %s", stats)
+    return stats
+
+
+async def _main() -> None:
+    try:
+        stats = await run()
+        print(json.dumps(stats))
+    except Exception:
+        log.exception("apply runner fatal")
+        tb = traceback.format_exc()
+        await _tg_send(f"🚨 apply-runner crash\n<pre>{tb[-3000:]}</pre>")
+        raise
+
+
+if __name__ == "__main__":
+    asyncio.run(_main())

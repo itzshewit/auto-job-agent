@@ -43,7 +43,10 @@ class LLMClient:
         def _real(key: str) -> bool:
             return bool(key) and "your-" not in key and "placeholder" not in key.lower()
 
-        if _real(s.gemini_api_key):
+        self.gemini_keys = [
+            k.strip() for k in s.gemini_api_key.split(",") if _real(k.strip())
+        ]
+        if self.gemini_keys:
             self.providers.append("gemini")
         if _real(s.groq_api_key):
             self.providers.append("groq")
@@ -51,6 +54,7 @@ class LLMClient:
             log.warning("No LLM API keys configured; LLM features disabled.")
 
     async def _gemini_generate(self, system: str, user: str) -> str:
+        """Try each configured Gemini key — separate projects have separate quotas."""
         s = get_settings()
         url = GEMINI_URL.format(model=s.gemini_model)
         payload = {
@@ -58,15 +62,22 @@ class LLMClient:
             "contents": [{"parts": [{"text": user}]}],
             "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"},
         }
+        last_err: Exception | None = None
         async with httpx.AsyncClient(timeout=self.timeout) as client:
-            r = await client.post(
-                url, json=payload, headers={"x-goog-api-key": s.gemini_api_key}
-            )
-            if r.status_code == 429:
-                raise LLMError("gemini_rate_limited")
-            r.raise_for_status()
-            data = r.json()
-            return data["candidates"][0]["content"]["parts"][0]["text"]
+            for key in self.gemini_keys or [s.gemini_api_key]:
+                try:
+                    r = await client.post(
+                        url, json=payload, headers={"x-goog-api-key": key}
+                    )
+                    if r.status_code == 429:
+                        last_err = LLMError("gemini_rate_limited")
+                        continue  # quota exhausted on this key -> next key
+                    r.raise_for_status()
+                    data = r.json()
+                    return data["candidates"][0]["content"]["parts"][0]["text"]
+                except httpx.HTTPError as e:
+                    last_err = e
+        raise LLMError(f"gemini_all_keys_failed: {last_err}")
 
     async def _groq_generate(self, system: str, user: str) -> str:
         s = get_settings()

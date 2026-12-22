@@ -50,6 +50,16 @@ Score the job 0-100 based ONLY on the candidate profile provided. Rules:
   support, that counts FOR eligibility even if non-remote — set
   is_eligible_globally accordingly. If it says "must be authorized to work in X"
   without offering sponsorship, is_eligible_globally = false.
+- Internships & early-career programs: these are the candidate's BEST channel.
+  For internship postings specifically evaluate:
+  * PAID internships score highest — he needs income, not unpaid work.
+  * Unpaid internships only score well (>=60) if they explicitly offer a
+    return/full-time conversion path or are at a prestigious company.
+  * Unpaid internships with NO conversion path and no pay: score < 40.
+  * Co-ops, summer/winter internships, and "new grad"/"early career" programs
+    all count as strong fits when remote-friendly or sponsorship-backed.
+  * If the posting gives too little information to judge pay/conversion,
+    be moderately conservative (score 50-65) rather than guessing.
 - Remote worldwide / "work from anywhere" roles: is_eligible_globally = true
   unless other blockers apply.
 - reasoning: exactly 2 concise sentences.

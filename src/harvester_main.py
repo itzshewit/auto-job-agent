@@ -35,6 +35,7 @@ from scrapers.extra_boards import (  # noqa: E402
     SmartRecruitersScraper,
     WorkingNomadsScraper,
 )
+from scrapers.github_lists import GitHubListsScraper  # noqa: E402
 from scrapers.rss_boards import (  # noqa: E402
     HimalayasScraper,
     RemotiveScraper,
@@ -139,6 +140,25 @@ async def collect_jobs(db: Database) -> list[JobPosting]:
             except Exception as e:
                 log.warning("RSS scraper %s failed: %s", cls.__name__, e)
 
+    # curated GitHub career lists (SimplifyJobs internships / new-grad)
+    gh_lists = targets.get("github_lists") or []
+    if gh_lists:
+        async with GitHubListsScraper(
+            repos=gh_lists, timeout=s.request_timeout_seconds
+        ) as gl:
+            try:
+                postings.extend(await gl.fetch_feed())
+            except Exception as e:
+                log.warning("github lists scraper failed: %s", e)
+
+    # enrich curated-list jobs (thin rows) with real employer descriptions
+    # so geo/remote/sponsorship/pay filters judge actual content
+    try:
+        from scrapers.enrich import enrich_postings
+        await enrich_postings(postings)
+    except Exception as e:
+        log.warning("description enrichment failed: %s", e)
+
     # retag RSS jobs whose apply link points at a supported ATS
     for p in postings:
         if p.ats_provider == "rss":
@@ -186,6 +206,8 @@ async def run_harvest() -> dict[str, int]:
     apply_min = autonomy.auto_apply_min_score
     new_manual: list[dict] = []
     new_pending: list[dict] = []
+    gh_list_scored = 0  # cap LLM spend on thin-description list jobs
+    GH_LIST_LLM_CAP = 80
 
     # pre-rank by cheap skill/role relevance so the LLM budget is spent
     # on the best-fitting jobs first (quality > quantity)
@@ -213,8 +235,10 @@ async def run_harvest() -> dict[str, int]:
         # LLM scoring with daily free-tier budget; heuristic fallback beyond it
         # or whenever the LLM call itself fails (429/5xx) — never lose a job to FAILED
         used_llm = False
+        is_gh_list = "github_career_list" in (posting.tags or [])
+        gh_capped = is_gh_list and gh_list_scored >= GH_LIST_LLM_CAP
         try:
-            if llm.providers and await _llm_budget_ok(db):
+            if llm.providers and await _llm_budget_ok(db) and not gh_capped:
                 try:
                     ev = await llm.evaluate_job(
                         company=posting.company, title=posting.title,
@@ -224,6 +248,8 @@ async def run_harvest() -> dict[str, int]:
                     )
                     await _llm_budget_consume(db)
                     used_llm = True
+                    if is_gh_list:
+                        gh_list_scored += 1
                 except Exception as e:
                     log.warning("LLM scoring failed for %s (%s) — heuristic fallback", posting.url, e)
                     from heuristic_scorer import heuristic_evaluate
@@ -231,7 +257,9 @@ async def run_harvest() -> dict[str, int]:
             else:
                 from heuristic_scorer import heuristic_evaluate
 
-                if llm.providers:
+                if llm.providers and gh_capped:
+                    log.info("github-list LLM cap reached — heuristic for %s", posting.url)
+                elif llm.providers:
                     log.info("LLM daily budget reached — heuristic for %s", posting.url)
                 ev = heuristic_evaluate(posting, profile)
         except Exception as e:
@@ -324,7 +352,12 @@ def _relevance(posting: JobPosting, profile) -> int:
     hay = (f"{posting.title} {posting.location} {posting.description_raw[:4000]}").lower()
     hits = sum(1 for s in skills if s in hay)
     role_hits = sum(1 for r in roles if any(w in hay for w in r.split() if len(w) > 3))
-    return hits * 3 + role_hits * 5
+    score = hits * 3 + role_hits * 5
+    # prioritize early-career postings (internships, co-ops, new-grad) —
+    # they are the candidate's strongest realistic channel
+    if re.search(r"\b(intern|internship|co-?op|new[\s-]?grad|graduate|early[\s-]?career|junior|entry[\s-]?level)\b", posting.title, re.I):
+        score += 12
+    return score
 
 
 async def _llm_budget_ok(db: Database) -> bool:

@@ -125,7 +125,13 @@ class RuleFilter:
             reasons.append("spam/non-job pattern")
 
         # --- missing essentials ---
-        if not title.strip() or len(description.strip()) < 200:
+        # curated GitHub career lists carry only row-level info (title/company/
+        # location/apply link) — accept a shorter synthesized description there
+        tags = getattr(job, "tags", None)
+        if tags is None and isinstance(job, dict):
+            tags = job.get("tags") or []
+        min_desc = 40 if "github_career_list" in (tags or []) else 200
+        if not title.strip() or len(description.strip()) < min_desc:
             reasons.append("missing title or substantive description")
         if not url.startswith(("http://", "https://")):
             reasons.append("no valid apply URL")

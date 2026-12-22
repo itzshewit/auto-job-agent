@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import httpx  # noqa: E402
 
 from bot.handlers import get_engine  # noqa: E402
-from config import get_settings  # noqa: E402
+from config import get_settings, load_profile  # noqa: E402
 from database import Database  # noqa: E402
 from scrapers.base import JobPosting  # noqa: E402
 
@@ -109,6 +109,10 @@ async def run() -> dict[str, int]:
     db = Database()
     await db.init()
     engine = get_engine()
+    try:
+        daily_cap = load_profile().autonomy.max_applications_per_day or s.max_applications_per_day
+    except Exception:
+        daily_cap = s.max_applications_per_day
     stats = {"applied": 0, "manual": 0, "failed": 0, "skipped": 0}
     started = time.monotonic()
 
@@ -122,7 +126,7 @@ async def run() -> dict[str, int]:
         if await db.is_paused():
             log.info("system paused — stopping")
             break
-        if await db.applied_today_count() >= s.max_applications_per_day:
+        if await db.applied_today_count() >= daily_cap:
             log.info("daily cap reached")
             break
 

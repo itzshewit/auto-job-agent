@@ -119,6 +119,18 @@ async def export_state(db: Database, run_stats: dict | None = None) -> None:
         provider_counts[r["ats_provider"]] = provider_counts.get(r["ats_provider"], 0) + 1
 
     applied_today = await db.applied_today_count()
+    # today's applied jobs for the dashboard "agent activity" summary
+    today_applied: list[dict] = []
+    try:
+        async with db.session() as conn:
+            cur = await conn.execute(
+                "SELECT company, title, location, apply_url, match_score, updated_at "
+                "FROM jobs WHERE status='APPLIED' AND updated_at >= date('now') "
+                "ORDER BY updated_at DESC LIMIT 50"
+            )
+            today_applied = [dict(r) for r in await cur.fetchall()]
+    except Exception as e:
+        log.warning("today_applied query failed: %s", e)
     try:
         from llm.client import get_llm_client
         llm_enabled = bool(get_llm_client().providers)
@@ -131,6 +143,7 @@ async def export_state(db: Database, run_stats: dict | None = None) -> None:
         "pending_approvals": status_counts.get("PENDING_APPROVAL", 0)
         + status_counts.get("AUTO_QUEUED", 0),
         "applied_today": applied_today,
+        "today_applied_jobs": today_applied,
         "max_applications_per_day": s.max_applications_per_day,
         "paused": await db.is_paused(),
         "dry_run": s.dry_run,

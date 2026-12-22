@@ -30,17 +30,32 @@ class FormAnswers(BaseModel):
 
 
 SCORING_SYSTEM = """You are a precise job-fit evaluator for a remote-first software candidate.
+Candidate reality: a BS Computer Science student graduating September 2027 with ~1 year
+of practical app-development experience (Android/Kotlin, Firebase, Python). Effectively
+a NEW-GRAD / early-career candidate, NOT a senior engineer.
+
 Score the job 0-100 based ONLY on the candidate profile provided. Rules:
+- HARD REJECT (score < 30): roles requiring 3+ years of professional experience,
+  senior/staff/principal level, PhD-required research roles, or degrees already
+  completed that the candidate does not hold.
+- Reward (score boost): internships, new-grad/graduate programs, "0-2 years",
+  junior/entry-level/associate titles, and roles matching his actual skills
+  (Kotlin, Android, mobile, Python, Firebase, SQL, REST APIs).
+- Penalize moderately: generic "software engineer" roles demanding 2-4 years —
+  he is close but under-levelled; score them 45-65 at best.
 - Penalize heavily (score < 40) if the role requires on-site presence in a specific
-  country, US work authorization the candidate lacks, security clearance, or seniority
-  far above the candidate's experience.
-- Reward strong skill overlap (languages, frameworks, domains) and remote/worldwide
-  eligibility.
-- is_eligible_globally = true only if a candidate based in Ethiopia with no US work
-  authorization and visa sponsorship need could realistically apply.
+  country, existing work authorization the candidate lacks, security clearance, or
+  a visa that must be held BEFORE sponsorship in a specific country.
+- Visa sponsorship: if the job explicitly offers visa sponsorship or relocation
+  support, that counts FOR eligibility even if non-remote — set
+  is_eligible_globally accordingly. If it says "must be authorized to work in X"
+  without offering sponsorship, is_eligible_globally = false.
+- Remote worldwide / "work from anywhere" roles: is_eligible_globally = true
+  unless other blockers apply.
 - reasoning: exactly 2 concise sentences.
 - tailored_cover_letter: max 130 words, factual, referencing ONLY skills/projects in
-  the profile. No invented employers, degrees, or achievements.
+  the profile. No invented employers, degrees, or achievements. Address it as a
+  motivated early-career developer.
 - key_highlights: exactly 3 short bullets mapping candidate skills to job needs.
 
 Return ONLY valid JSON matching the schema."""
@@ -67,6 +82,10 @@ authorized, choose the truthful "No" / "require sponsorship" option.
 - For EEO questions use the compliance values from the profile (e.g. "Decline to
   self-identify", "I do not wish to answer").
 - NEVER fabricate employers, degrees, certifications, or authorizations.
+- For free-text questions about motivation/fit ("why do you want this role",
+  "tell us about yourself", cover letter fields), write a SPECIFIC answer for
+  THIS job and company using the JOB CONTEXT — mention the actual role,
+  team, or product where truthful. Never reuse a generic paragraph.
 - If a required free-text question cannot be answered truthfully from the profile,
   answer with the most honest concise reply and keep it under 120 words.
 

@@ -81,6 +81,20 @@ SPAM_RE = re.compile(
     re.I,
 )
 
+# roles demanding more years of experience than an early-career candidate has
+YEARS_REQ_RE = re.compile(
+    r"(must|requires?|minimum(?:\s+of)?|at\s+least|need(?:s|ed)?)\s*"
+    r"(have|hold|with|a\s+minimum\s+of)?\s*(\d{1,2})\s*\+?\s*years?"
+    r"[^.\n]{0,40}(experience|exp\b|professional)",
+    re.I,
+)
+
+# soft phrasing that still signals a senior-level ask
+YEARS_SOFT_RE = re.compile(
+    r"(\d{1,2})\s*\+?\s*years?\s+(of\s+)?(relevant\s+|professional\s+|industry\s+)?experience",
+    re.I,
+)
+
 
 @dataclass
 class FilterResult:
@@ -120,6 +134,25 @@ class RuleFilter:
         m = SENIORITY_BLOCKERS.search(title)
         if m:
             reasons.append(f"seniority blocker in title: '{m.group(0)}'")
+
+        # --- experience-level gate: candidate has ~1 year, graduating 2027 ---
+        for m in YEARS_REQ_RE.finditer(text_all):
+            try:
+                yrs = int(m.group(3))
+            except (IndexError, ValueError):
+                continue
+            if yrs >= 3:
+                reasons.append(f"requires {yrs}+ years experience")
+                break
+        if not any("years experience" in r for r in reasons):
+            for m in YEARS_SOFT_RE.finditer(description[:6000]):
+                try:
+                    yrs = int(m.group(1))
+                except (IndexError, ValueError):
+                    continue
+                if yrs >= 4:
+                    reasons.append(f"asks for {yrs}+ years experience")
+                    break
 
         # --- hard geo/auth blockers anywhere in posting ---
         for pattern, label in HARD_BLOCKERS:

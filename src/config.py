@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
     llm_timeout_seconds: int = 60
-    llm_daily_budget: int = 200
+    llm_daily_budget: int = 300
     llm_call_delay_seconds: float = 6.0
 
     database_path: str = "data/jobs.db"
@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     headless: bool = True
     web_token: str = ""
     web_port: int = 8000
-    max_applications_per_day: int = 10
+    max_applications_per_day: int = 12
     harvester_batch_limit: int = 50
     request_timeout_seconds: int = 30
 
@@ -106,7 +106,7 @@ class Autonomy(BaseModel):
     auto_submit_min_score: int = 90
     approval_min_score: int = 75
     auto_apply_min_score: int = 55
-    max_applications_per_day: int = 10
+    max_applications_per_day: int = 12
 
 
 class Profile(BaseModel):

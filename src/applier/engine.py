@@ -165,6 +165,7 @@ class ApplyEngine:
         *,
         dry_run: bool | None = None,
         screenshot_path: Path | None = None,
+        resume_path: str | None = None,
     ) -> ApplyResult:
         dry = self.settings.dry_run if dry_run is None else dry_run
         provider = job.ats_provider if job.ats_provider in HANDLERS else "other"
@@ -219,7 +220,8 @@ class ApplyEngine:
                     log.warning("cover letter generation failed: %s", e)
 
             fill_results = await handler.fill_form(
-                page, answers, fields=fields, resume_path=self.resume_path
+                page, answers, fields=fields,
+                resume_path=resume_path or self.resume_path,
             )
             await human_delay(1.5, 3.0)
 

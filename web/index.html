@@ -152,6 +152,15 @@
       <div class="sub">This is exactly what the agent uses to score jobs and fill forms. Changes apply to the next run.</div>
       <div class="panel" id="profileform"></div>
       <div class="row"><button onclick="saveProfile()">Save profile</button><span class="muted" id="profilesave"></span></div>
+      <div class="panel" style="margin-top:14px">
+        <h2>Push live update to agent</h2>
+        <div class="sub">Tell the agent anything new — achievements, skills, availability. It's absorbed into the very next run's scoring, resumes and answers.</div>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <input id="liveupdate" placeholder="e.g. Published my Android app to Google Play — 500+ users" style="flex:1">
+          <button onclick="pushLiveUpdate()">Send to agent</button>
+        </div>
+        <div id="liveupdates" style="margin-top:10px"></div>
+      </div>
     </div>
 
     <div id="tab-activity" class="tabpane hidden">
@@ -344,6 +353,31 @@ async function loadProfileTab(){
     '<h2>Projects</h2><label>JSON array of {name, description, url}</label>'+
     `<textarea id="pf-projects" rows="5" style="font-family:Consolas,monospace;font-size:12.5px">${esc(JSON.stringify(PROFILE.projects||[],null,2))}</textarea>`;
   $('#profileform').innerHTML = html;
+  loadLiveUpdates();
+}
+async function loadLiveUpdates(){
+  try{
+    const d = await api('/api/profile/updates');
+    const el = $('#liveupdates');
+    if(!el) return;
+    const ups = (d.updates||[]).slice().reverse();
+    el.innerHTML = ups.length ? ups.map(u=>
+      `<div class="job" style="padding:8px 10px;margin-bottom:6px"><div class="muted" style="font-size:11px">${esc(u.at||'')}</div><div>${esc(u.text)}</div></div>`
+    ).join('') : '<div class="muted">No updates yet.</div>';
+  }catch(e){}
+}
+async function pushLiveUpdate(){
+  const inp = $('#liveupdate');
+  const text = (inp.value||'').trim();
+  if(!text) return;
+  inp.disabled = true;
+  try{
+    await api('/api/profile/updates',{method:'POST',body:JSON.stringify({text})});
+    inp.value='';
+    toast('✓ Update sent — agent picks it up next run');
+    loadLiveUpdates();
+  }catch(e){ toast('Failed: '+e.message); }
+  inp.disabled = false;
 }
 async function saveProfile(){
   const p = JSON.parse(JSON.stringify(PROFILE));

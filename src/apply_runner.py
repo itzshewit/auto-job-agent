@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import os
+import random
 import sys
 import time
 import traceback
@@ -39,6 +40,9 @@ log = logging.getLogger("apply_runner")
 # wall-clock budget: leave margin inside the Actions job timeout
 MAX_RUN_SECONDS = int(os.environ.get("APPLY_RUN_SECONDS", "1500"))
 MAX_APPLIES = int(os.environ.get("APPLY_MAX_PER_RUN", "12"))
+# human-like pacing between submissions (anti-bot cadence)
+SPACING_MIN = float(os.environ.get("APPLY_SPACING_MIN", "360"))   # 6 min
+SPACING_MAX = float(os.environ.get("APPLY_SPACING_MAX", "600"))   # 10 min
 
 
 def _row_to_posting(row: dict) -> JobPosting:
@@ -137,8 +141,37 @@ async def run() -> dict[str, int]:
         posting = _row_to_posting(job)
         log.info("Auto-applying: %s @ %s", job["title"], job["company"])
 
+        # per-job tailored resume PDF (unique per application — never a generic blast)
+        resume_path = None
         try:
-            result = await engine.apply(posting, answers=_parse_answers(job))
+            keywords = []
+            try:
+                da = json.loads(job.get("drafted_answers_json") or "{}")
+                keywords = (da.get("fit") or {}).get("extracted_ats_keywords") or []
+            except Exception:
+                pass
+            from tailoring.resume import generate_resume_pdf
+            pdf, meta = await generate_resume_pdf(
+                posting,
+                Path(s.screenshots_path).parent / "resumes",
+                keywords=keywords,
+            )
+            if pdf:
+                resume_path = str(pdf)
+                if meta:
+                    try:
+                        da = json.loads(job.get("drafted_answers_json") or "{}")
+                        da["tailored_resume"] = meta
+                        await db.update_job(job["id"], drafted_answers=da)
+                    except Exception:
+                        pass
+        except Exception as e:
+            log.warning("tailored resume failed for job %s: %s", job["id"], e)
+
+        try:
+            result = await engine.apply(
+                posting, answers=_parse_answers(job), resume_path=resume_path
+            )
         except Exception as e:
             log.exception("apply crashed for job %s", job["id"])
             await db.update_job(job["id"], status="FAILED",
@@ -168,7 +201,10 @@ async def run() -> dict[str, int]:
                                 error_log=result.error, screenshot_path=shot)
             stats["failed"] += 1
 
-        await asyncio.sleep(3)
+        # human-like pacing: randomized gap between submissions
+        gap = random.uniform(SPACING_MIN, SPACING_MAX)
+        log.info("pacing next application in %.0fs", gap)
+        await asyncio.sleep(gap)
 
     log.info("apply runner done: %s", stats)
     return stats

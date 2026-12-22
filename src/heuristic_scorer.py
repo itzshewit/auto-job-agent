@@ -55,6 +55,7 @@ def heuristic_evaluate(job: JobPosting, profile: Profile):
 
     return JobEvaluation(
         score=score,
+        decision="REVIEW",  # heuristic jobs go to human-review lane, never auto-apply
         is_eligible_globally=True,  # rule_filter already enforced hard blockers
         reasoning=(
             f"Heuristic match: {len(skill_hits)} skill overlaps "

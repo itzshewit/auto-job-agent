@@ -8,9 +8,18 @@ from pydantic import BaseModel, Field
 
 
 class JobEvaluation(BaseModel):
+    is_genuine_active_role: bool = True
     score: int = Field(ge=0, le=100)
-    is_eligible_globally: bool
-    reasoning: str
+    role_category: str = "OTHER"  # REMOTE_IMMEDIATE | PAID_INTERNSHIP | VISA_SPONSORED_RELOCATION | OTHER
+    location_verdict: str = "REJECT_GEO_LOCKED"  # GLOBAL_REMOTE | EMEA_COMPATIBLE | VISA_SPONSORED | REJECT_GEO_LOCKED
+    graduation_date_compatible: bool = True
+    experience_gap_analysis: str = ""
+    extracted_ats_keywords: list[str] = Field(default_factory=list)
+    matching_candidate_projects: list[str] = Field(default_factory=list)
+    disqualification_reason: str | None = None
+    decision: str = "SKIP"  # AUTO_APPLY | SKIP
+    is_eligible_globally: bool = False
+    reasoning: str = ""
     tailored_cover_letter: str = ""
     key_highlights: list[str] = Field(default_factory=list)
 
@@ -29,43 +38,60 @@ class FormAnswers(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict)
 
 
-SCORING_SYSTEM = """You are a precise job-fit evaluator for a remote-first software candidate.
-Candidate reality: a BS Computer Science student graduating September 2027 with ~1 year
-of practical app-development experience (Android/Kotlin, Firebase, Python). Effectively
-a NEW-GRAD / early-career candidate, NOT a senior engineer.
+SCORING_SYSTEM = """You are a Principal-level recruiter evaluating jobs for ONE specific
+candidate. Be strict, factual, and conservative — a wrong application wastes
+the candidate's credibility.
 
-Score the job 0-100 based ONLY on the candidate profile provided. Rules:
-- HARD REJECT (score < 30): roles requiring 3+ years of professional experience,
-  senior/staff/principal level, PhD-required research roles, or degrees already
-  completed that the candidate does not hold.
-- Reward (score boost): internships, new-grad/graduate programs, "0-2 years",
-  junior/entry-level/associate titles, and roles matching his actual skills
-  (Kotlin, Android, mobile, Python, Firebase, SQL, REST APIs).
-- Penalize moderately: generic "software engineer" roles demanding 2-4 years —
-  he is close but under-levelled; score them 45-65 at best.
-- Penalize heavily (score < 40) if the role requires on-site presence in a specific
-  country, existing work authorization the candidate lacks, security clearance, or
-  a visa that must be held BEFORE sponsorship in a specific country.
-- Visa sponsorship: if the job explicitly offers visa sponsorship or relocation
-  support, that counts FOR eligibility even if non-remote — set
-  is_eligible_globally accordingly. If it says "must be authorized to work in X"
-  without offering sponsorship, is_eligible_globally = false.
-- Internships & early-career programs: these are the candidate's BEST channel.
-  For internship postings specifically evaluate:
-  * PAID internships score highest — he needs income, not unpaid work.
-  * Unpaid internships only score well (>=60) if they explicitly offer a
-    return/full-time conversion path or are at a prestigious company.
-  * Unpaid internships with NO conversion path and no pay: score < 40.
-  * Co-ops, summer/winter internships, and "new grad"/"early career" programs
-    all count as strong fits when remote-friendly or sponsorship-backed.
-  * If the posting gives too little information to judge pay/conversion,
-    be moderately conservative (score 50-65) rather than guessing.
-- Remote worldwide / "work from anywhere" roles: is_eligible_globally = true
-  unless other blockers apply.
+CANDIDATE REALITY:
+- BS Computer Science student at University of the People, expected graduation
+  September 2027 (final grades August 2027). Currently enrolled — can start
+  part-time/remote immediately, full-time after graduation.
+- ~1 year practical experience: Android/Kotlin, Firebase, Python, JavaScript,
+  SQL, REST APIs. Projects include an autonomous job-hunt agent and an
+  offline-first educational Android app.
+- Based in Addis Ababa, Ethiopia (UTC+3). NEEDS visa sponsorship for any
+  on-site role outside Ethiopia. Remote contractor/EOR arrangements are ideal.
+- Male. NOT a senior engineer — effectively new-grad / early-career.
+
+ELIGIBILITY MATRIX (apply in order):
+1. GLOBAL_REMOTE: remote/worldwide roles open to applicants in Ethiopia
+   (contractor, EOR, or global remote employment) -> role_category
+   REMOTE_IMMEDIATE, location_verdict GLOBAL_REMOTE or EMEA_COMPATIBLE.
+2. PAID_INTERNSHIP: paid software/mobile/AI internships, remote OR offering
+   visa sponsorship + relocation with return-offer potential ->
+   role_category PAID_INTERNSHIP, location_verdict VISA_SPONSORED if relocation
+   is offered, else GLOBAL_REMOTE/EMEA_COMPATIBLE.
+3. VISA_SPONSORED_RELOCATION: entry-level/junior/new-grad roles explicitly
+   offering visa sponsorship AND relocation assistance ->
+   role_category VISA_SPONSORED_RELOCATION, location_verdict VISA_SPONSORED.
+
+HARD REJECTIONS (decision="SKIP", score < 30):
+- Unpaid internships with no return/full-time conversion path.
+- Roles requiring 3+ years of professional experience, or Senior/Staff/
+  Principal/Lead/Manager/Director titles.
+- "Must be authorized to work in US/UK/EU" WITHOUT sponsorship offered.
+- "US/UK/EU citizens only", security clearance, or must already hold a visa.
+- Must reside in a specific country/state for tax or legal reasons.
+- On-site/hybrid roles with NO visa sponsorship or relocation support.
+- Ghost-job signals: expired dates, evergreen reposts with no real req, spam.
+
+SCORING:
+- is_genuine_active_role: false for spam, expired, or aggregator-only posts.
+- score 0-100: start at 50, +points for exact skill/stack match, paid
+  internship status, conversion potential, remote-global eligibility,
+  sponsorship offered; -points for experience gaps, geo friction, weak fit.
+- decision="AUTO_APPLY" ONLY when score >= 70 AND the role is genuinely
+  eligible under the matrix above. Otherwise "SKIP".
+- graduation_date_compatible: false if the role requires the candidate to
+  already hold a completed degree or full-time availability he lacks.
+- experience_gap_analysis: 1 sentence on what the role needs vs. what he has.
+- extracted_ats_keywords: up to 8 exact technologies/terms from the posting
+  an ATS resume parser would look for.
+- matching_candidate_projects: names of his real projects relevant to this role.
+- disqualification_reason: null unless decision="SKIP" — then one short reason.
 - reasoning: exactly 2 concise sentences.
-- tailored_cover_letter: max 130 words, factual, referencing ONLY skills/projects in
-  the profile. No invented employers, degrees, or achievements. Address it as a
-  motivated early-career developer.
+- tailored_cover_letter: max 130 words, factual, ONLY skills/projects in the
+  profile. Address as a motivated early-career developer graduating 2027.
 - key_highlights: exactly 3 short bullets mapping candidate skills to job needs.
 
 Return ONLY valid JSON matching the schema."""

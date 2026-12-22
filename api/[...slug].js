@@ -27,6 +27,20 @@ export default async function handler(req, res) {
       await writeJson("config/profile.json", profile, "dashboard: profile update");
       return send(res, 200, { ok: true });
     }
+    if (method === "POST" && path === "profile/updates") {
+      const text = String(req.body?.text || "").trim().slice(0, 2000);
+      if (!text) return send(res, 400, { error: "empty update" });
+      const profile = JSON.parse(await readRaw("config/profile.json"));
+      const updates = Array.isArray(profile.live_updates) ? profile.live_updates : [];
+      updates.push({ at: new Date().toISOString(), text });
+      profile.live_updates = updates.slice(-50);
+      await writeJson("config/profile.json", profile, "dashboard: live update");
+      return send(res, 200, { ok: true });
+    }
+    if (method === "GET" && path === "profile/updates") {
+      const profile = JSON.parse(await readRaw("config/profile.json"));
+      return send(res, 200, { updates: profile.live_updates || [] });
+    }
 
     if (method === "GET" && path === "activity") {
       const lastRun = await readJson("state/last_run.json").catch(() => null);

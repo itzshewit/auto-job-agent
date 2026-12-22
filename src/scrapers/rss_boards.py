@@ -28,6 +28,8 @@ def detect_ats(url: str) -> str:
         return "lever"
     if "ashbyhq.com" in u:
         return "ashby"
+    if "workable.com" in u:
+        return "workable"
     if "myworkdayjobs.com" in u or "workday" in u:
         return "workday"
     if "icims.com" in u:

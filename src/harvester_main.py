@@ -36,6 +36,7 @@ from scrapers.extra_boards import (  # noqa: E402
     WorkingNomadsScraper,
 )
 from scrapers.github_lists import GitHubListsScraper  # noqa: E402
+from scrapers.workable import WorkableScraper  # noqa: E402
 from scrapers.rss_boards import (  # noqa: E402
     HimalayasScraper,
     RemotiveScraper,
@@ -72,6 +73,7 @@ EXTRA_BOARD_SCRAPERS = {
     "smartrecruiters": SmartRecruitersScraper,
     "recruitee": RecruiteeScraper,
     "personio": PersonioScraper,
+    "workable": WorkableScraper,
 }
 
 AUTO_APPLY_PROVIDERS = ("greenhouse", "lever", "ashby")
@@ -122,8 +124,10 @@ async def collect_jobs(db: Database) -> list[JobPosting]:
     # slug-based boards (smartrecruiters, recruitee, personio)
     async with SmartRecruitersScraper(timeout=s.request_timeout_seconds) as sr, \
                RecruiteeScraper(timeout=s.request_timeout_seconds) as rc, \
-               PersonioScraper(timeout=s.request_timeout_seconds) as ps:
-        extra = {"smartrecruiters": sr, "recruitee": rc, "personio": ps}
+               PersonioScraper(timeout=s.request_timeout_seconds) as ps, \
+               WorkableScraper(timeout=s.request_timeout_seconds) as wk:
+        extra = {"smartrecruiters": sr, "recruitee": rc, "personio": ps,
+                 "workable": wk}
         for provider, scraper in extra.items():
             for src in (await db.active_sources(provider))[: s.harvester_batch_limit]:
                 try:
@@ -271,6 +275,15 @@ async def run_harvest() -> dict[str, int]:
         answers = {
             "tailored_cover_letter": ev.tailored_cover_letter,
             "key_highlights": ev.key_highlights,
+            "fit": {
+                "role_category": getattr(ev, "role_category", "OTHER"),
+                "location_verdict": getattr(ev, "location_verdict", ""),
+                "extracted_ats_keywords": getattr(ev, "extracted_ats_keywords", []),
+                "matching_candidate_projects": getattr(ev, "matching_candidate_projects", []),
+                "experience_gap_analysis": getattr(ev, "experience_gap_analysis", ""),
+                "decision": getattr(ev, "decision", ""),
+                "disqualification_reason": getattr(ev, "disqualification_reason", None),
+            },
         }
         await db.update_job(
             job_id,
@@ -280,7 +293,10 @@ async def run_harvest() -> dict[str, int]:
         )
         stats["scored"] += 1
 
-        if not ev.is_eligible_globally or ev.score < apply_min:
+        # ghost/spam or LLM-rejected -> out, regardless of score
+        if (not ev.is_eligible_globally or ev.score < apply_min
+                or not getattr(ev, "is_genuine_active_role", True)
+                or getattr(ev, "decision", "AUTO_APPLY") == "SKIP"):
             await db.set_status(job_id, "FILTERED_OUT", ev.reasoning)
             continue
 

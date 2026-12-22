@@ -235,6 +235,7 @@ class Database:
             "smartrecruiters": "smartrecruiters_boards",
             "recruitee": "recruitee_boards",
             "personio": "personio_boards",
+            "workable": "workable_boards",
         }
         for provider, key in keymap.items():
             for slug in targets.get(key, []):

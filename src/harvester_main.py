@@ -211,17 +211,23 @@ async def run_harvest() -> dict[str, int]:
             continue
 
         # LLM scoring with daily free-tier budget; heuristic fallback beyond it
+        # or whenever the LLM call itself fails (429/5xx) — never lose a job to FAILED
         used_llm = False
         try:
             if llm.providers and await _llm_budget_ok(db):
-                ev = await llm.evaluate_job(
-                    company=posting.company, title=posting.title,
-                    location=posting.location, ats_provider=posting.ats_provider,
-                    description=posting.description_raw,
-                    profile_text=profile.to_prompt_context(),
-                )
-                await _llm_budget_consume(db)
-                used_llm = True
+                try:
+                    ev = await llm.evaluate_job(
+                        company=posting.company, title=posting.title,
+                        location=posting.location, ats_provider=posting.ats_provider,
+                        description=posting.description_raw,
+                        profile_text=profile.to_prompt_context(),
+                    )
+                    await _llm_budget_consume(db)
+                    used_llm = True
+                except Exception as e:
+                    log.warning("LLM scoring failed for %s (%s) — heuristic fallback", posting.url, e)
+                    from heuristic_scorer import heuristic_evaluate
+                    ev = heuristic_evaluate(posting, profile)
             else:
                 from heuristic_scorer import heuristic_evaluate
 
@@ -229,7 +235,7 @@ async def run_harvest() -> dict[str, int]:
                     log.info("LLM daily budget reached — heuristic for %s", posting.url)
                 ev = heuristic_evaluate(posting, profile)
         except Exception as e:
-            log.warning("LLM scoring failed for %s: %s", posting.url, e)
+            log.warning("scoring failed entirely for %s: %s", posting.url, e)
             await db.set_status(job_id, "FAILED", f"scoring error: {e}")
             stats["errors"] += 1
             continue

@@ -4,10 +4,27 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class JobEvaluation(BaseModel):
+    @field_validator(
+        "role_category", "location_verdict", "experience_gap_analysis",
+        "reasoning", "tailored_cover_letter", "decision",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_str(cls, v):
+        # LLMs sometimes emit null/arrays for text fields — never lose the
+        # whole evaluation to a string_type validation error
+        if v is None:
+            return ""
+        if isinstance(v, str):
+            return v
+        if isinstance(v, (list, dict)):
+            return "; ".join(str(x) for x in (v if isinstance(v, list) else [v]))[:500]
+        return str(v)
+
     is_genuine_active_role: bool = True
     score: int = Field(ge=0, le=100)
     role_category: str = "OTHER"  # REMOTE_IMMEDIATE | PAID_INTERNSHIP | VISA_SPONSORED_RELOCATION | OTHER

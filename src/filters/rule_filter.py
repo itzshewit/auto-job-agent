@@ -59,20 +59,58 @@ REMOTE_LOC = re.compile(
     r"international|all\s+locations|emea|apac)\b", re.I
 )
 
-# country/city names that indicate geo-pinning when NOT remote
-GEO_PIN_LOCATION = re.compile(
-    r"\b(new york|san francisco|london|berlin|paris|amsterdam|dublin|toronto|"
-    r"vancouver|austin|seattle|boston|chicago|los angeles|atlanta|denver|miami|"
-    r"singapore|tokyo|sydney|melbourne|bangalore|bengaluru|hyderabad|mumbai|"
-    r"warsaw|krakow|lisbon|madrid|barcelona|stockholm|oslo|copenhagen|helsinki|"
-    r"zurich|geneva|munich|hamburg|frankfurt|rome|milan|tel\s*aviv|dubai|"
-    r"abu\s*dhabi|riyadh|doha|cape\s*town|lagos|nairobi|cairo|accra|"
-    r"united states|usa|uk|united kingdom|canada|australia|germany|france|"
-    r"netherlands|spain|poland|ireland|japan|india|brazil|mexico|argentina|"
-    r"colombia|chile|peru|egypt|nigeria|kenya|south africa|morocco|israel|"
-    r"united arab emirates|saudi arabia|qatar|bahrain|kuwait|oman)\b",
-    re.I,
+# country/city/region names that indicate geo-pinning when NOT remote.
+# Candidate is in Ethiopia: ANY specific place pin ("Pakistan - Remote",
+# "Remote US", "Greece", "APAC") disqualifies — only worldwide/global/EMEA
+# remote or visa-sponsored relocation is acceptable.
+_GEO_PLACES = (
+    # north america
+    r"united states|usa|\bus\b|u\.s\.|north america|washington( d\.?c\.?)?|"
+    r"tysons|arlington|reston|new york|san francisco|austin|seattle|boston|"
+    r"chicago|los angeles|atlanta|denver|miami|portland|san diego|san jose|"
+    r"toronto|vancouver|montreal|ottawa|canada|mexico|guadalajara|monterrey|"
+    r"costa rica|panama|puerto rico|dominican republic|guatemala",
+    # latin america
+    r"brazil|argentina|colombia|chile|peru|uruguay|paraguay|bolivia|ecuador|"
+    r"latin america|south america",
+    # europe
+    r"europe|\beu\b|uk|united kingdom|britain|england|scotland|wales|london|berlin|"
+    r"paris|amsterdam|dublin|warsaw|krakow|lisbon|madrid|barcelona|stockholm|"
+    r"oslo|copenhagen|helsinki|zurich|geneva|munich|hamburg|frankfurt|rome|"
+    r"milan|germany|france|netherlands|holland|spain|poland|ireland|italy|"
+    r"portugal|greece|austria|belgium|switzerland|denmark|sweden|norway|"
+    r"finland|ukraine|russia|romania|bulgaria|hungary|czech|serbia|croatia|"
+    r"estonia|latvia|lithuania|slovakia|slovenia|albania|georgia|armenia|"
+    r"azerbaijan|cyprus|malta|iceland|luxembourg|monaco|gibraltar|"
+    r"tel\s*aviv|israel",
+    # middle east
+    r"middle east|dubai|abu\s*dhabi|riyadh|saudi|qatar|bahrain|kuwait|oman|"
+    r"jordan|lebanon|iraq|iran|turkey|türkiye|egypt|cairo|morocco|tunisia|"
+    r"algeria|ghana|nigeria|kenya|lagos|nairobi|accra|cape\s*town|"
+    r"south africa",
+    # asia-pacific
+    r"apac|asia|singapore|tokyo|sydney|melbourne|bangalore|bengaluru|"
+    r"hyderabad|mumbai|delhi|india|pakistan|bangladesh|sri lanka|nepal|"
+    r"philippines|manila|vietnam|hanoi|ho chi minh|indonesia|jakarta|"
+    r"thailand|bangkok|malaysia|kuala lumpur|hong kong|taiwan|taipei|"
+    r"south korea|seoul|north korea|japan|china|beijing|shanghai|"
+    r"new zealand|auckland|australia",
 )
+_GEO_PLACE_SRC = "|".join(_GEO_PLACES)
+GEO_PIN_LOCATION = re.compile(r"\b(" + _GEO_PLACE_SRC + r")\b", re.I)
+
+# description-level geo pins: phrases that tie a REMOTE role to specific
+# countries ("remote within Pakistan", "US-based remote", "must be based in
+# Germany"). Location-field pins are handled separately; these catch jobs
+# whose location field is vague ("Remote") but the description geo-locks.
+DESC_GEO_PIN_RES = [
+    re.compile(r"\bremote\s+(?:within|in|across|limited\s+to|restricted\s+to|only\s+open\s+to|available\s+in)\s+(?:the\s+|any\s+of\s+)?(?:" + _GEO_PLACE_SRC + r")\b", re.I),
+    re.compile(r"\b(?:" + _GEO_PLACE_SRC + r")\s*[-–—(]?\s*(?:based\s+)?remote\b", re.I),
+    re.compile(r"\b(?:must|needs?\s+to|required\s+to|only|exclusively)\s+(?:be\s+|reside\s+|residing\s+|located\s+|based\s+|situated\s+|hire|hiring|considering|eligible)\b[^.\n]{0,60}\b(?:" + _GEO_PLACE_SRC + r")\b", re.I),
+    # residency phrasing only — "our HQ is based in X" must NOT trip this
+    re.compile(r"\b(?:reside|residing|live|living|residency)\s+(?:in|within)\s+(?:the\s+)?(?:" + _GEO_PLACE_SRC + r")\b", re.I),
+    re.compile(r"\b(?:role|position|job|opening|opportunity)\s+is\s+(?:located|based|situated)\s+in\s+(?:the\s+)?(?:" + _GEO_PLACE_SRC + r")\b", re.I),
+]
 
 # obvious spam / scam / non-job patterns
 SPAM_RE = re.compile(
@@ -225,11 +263,20 @@ class RuleFilter:
         desc_remote = bool(REMOTE_OK.search(description[:6000]))
         if not (loc_remote or desc_remote):
             reasons.append("not a remote job")
-        # geo-pinned location: "Remote - United States" style is NOT global remote
-        if GEO_PIN_LOCATION.search(location.strip()) and not re.search(
-            r"worldwide|anywhere|global|distributed|all\s+locations|work\s+from\s+anywhere", location, re.I
+        # geo-pinned location: "Remote - United States" style is NOT global remote.
+        # normalize dashes so "Remote-United-States" and "US-Remote" both match
+        loc_norm = re.sub(r"[-–—]", " ", location.strip())
+        if GEO_PIN_LOCATION.search(loc_norm) and not re.search(
+            r"worldwide|anywhere|global|distributed|all\s+locations|work\s+from\s+anywhere|emea", loc_norm, re.I
         ):
             reasons.append("location is geo-pinned (onsite/hybrid or country-restricted remote)")
+        # description-level country locks on "remote" postings
+        # ("remote within Pakistan", "US-based remote", "must be based in X")
+        for pat in DESC_GEO_PIN_RES:
+            m = pat.search(description[:8000])
+            if m:
+                reasons.append(f"remote role geo-locked: '{m.group(0)[:60]}'")
+                break
         if ON_SITE_HINT.search(location) and not loc_remote:
             reasons.append("on-site/hybrid location")
 

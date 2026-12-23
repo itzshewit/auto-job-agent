@@ -115,6 +115,10 @@ HARD REJECTIONS (decision="SKIP", score < 30):
 - Ghost-job signals: expired dates, evergreen reposts with no real req, spam.
 
 SCORING:
+- is_eligible_globally: set TRUE only when the candidate can actually take
+  the role from Ethiopia — i.e. remote/worldwide, EMEA/Africa-compatible
+  remote, or the role explicitly offers visa sponsorship + relocation.
+  FALSE for any geo-lock, citizenship requirement, or "must reside in X".
 - is_genuine_active_role: false for spam, expired, or aggregator-only posts.
 - score 0-100: start at 50, +points for exact skill/stack match, paid
   internship status, conversion potential, remote-global eligibility,

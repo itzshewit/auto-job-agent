@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -91,6 +92,15 @@ class Preferences(BaseModel):
     skills: list[str] = Field(default_factory=list)
     years_of_experience: float = 0
     desired_salary_usd: str = ""
+
+    @field_validator("years_of_experience", mode="before")
+    @classmethod
+    def _parse_years(cls, v: Any) -> Any:
+        # dashboard edits can save "1+" / "2 years" — extract the number
+        if isinstance(v, str):
+            m = re.search(r"\d+(?:\.\d+)?", v)
+            return float(m.group()) if m else 0.0
+        return v
     work_mode: list[str] = Field(default_factory=lambda: ["remote"])
     open_to_relocation: bool = True
 

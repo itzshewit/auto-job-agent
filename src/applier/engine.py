@@ -251,6 +251,27 @@ class ApplyEngine:
             if submitted:
                 await human_delay(3.0, 6.0)
                 await page.screenshot(path=str(shot), full_page=True)
+                # verify outcome: visible validation errors => not submitted
+                try:
+                    errs = page.locator(
+                        "[role='alert'], .error, .field-error, "
+                        "[class*='error-message'], [class*='has-error']"
+                    )
+                    visible_errs = 0
+                    for i in range(min(await errs.count(), 15)):
+                        try:
+                            if await errs.nth(i).is_visible():
+                                visible_errs += 1
+                        except Exception:
+                            break
+                    if visible_errs:
+                        return ApplyResult(
+                            success=False, status="FAILED",
+                            screenshot_path=str(shot), answers=answers,
+                            error=f"form validation errors after submit ({visible_errs} visible)",
+                        )
+                except Exception:
+                    pass
                 return ApplyResult(
                     success=True, status="APPLIED",
                     screenshot_path=str(shot), answers=answers,
@@ -291,11 +312,24 @@ class ApplyEngine:
 
     @staticmethod
     async def _captcha_present(page) -> bool:
+        """True only for a VISIBLE challenge widget. Greenhouse embeds an
+        invisible reCAPTCHA badge (bframe iframe, bottom-right corner) on
+        every form — treating that as a captcha would block ALL submits."""
         try:
-            for sel in ("iframe[src*='recaptcha']", "iframe[src*='hcaptcha']",
-                        "iframe[src*='turnstile']", "div.g-recaptcha", ".h-captcha"):
-                if await page.locator(sel).count() > 0:
-                    return True
+            return bool(await page.evaluate("""() => {
+              const sels = "iframe[src*='recaptcha'], iframe[src*='hcaptcha'], " +
+                "iframe[src*='turnstile'], .g-recaptcha iframe, .h-captcha iframe";
+              for (const el of document.querySelectorAll(sels)) {
+                // invisible-reCAPTCHA badge floats bottom-right, fixed pos
+                if (el.closest('.grecaptcha-badge')) continue;
+                const r = el.getBoundingClientRect();
+                const cs = getComputedStyle(el);
+                if (r.width > 100 && r.height > 40 &&
+                    cs.position !== 'fixed' && cs.display !== 'none' &&
+                    cs.visibility !== 'hidden') return true;
+              }
+              return false;
+            }"""))
         except Exception:
             pass
         return False

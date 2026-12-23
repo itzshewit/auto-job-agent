@@ -51,10 +51,19 @@ class GreenhouseHandler:
             if not value:
                 value = self._heuristic_answer(f, answers)
             if f.field_type == "file":
-                results[f.field_id] = await fill_field(page, f, "", resume_path)
+                try:
+                    results[f.field_id] = await fill_field(page, f, "", resume_path)
+                except Exception as e:
+                    log.debug("file fill failed %s: %s", f.field_id, e)
+                    results[f.field_id] = False
             elif value:
-                results[f.field_id] = await fill_field(page, f, value)
-                await human_delay(0.8, 1.6)
+                try:
+                    results[f.field_id] = await fill_field(page, f, value)
+                    await human_delay(0.8, 1.6)
+                except Exception as e:
+                    # one unfillable field must never sink the whole application
+                    log.debug("field fill failed %s: %s", f.field_id, e)
+                    results[f.field_id] = False
         return results
 
     @staticmethod

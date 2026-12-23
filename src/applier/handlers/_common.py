@@ -54,9 +54,12 @@ async def fill_text_field(page: Page, field: FormFieldInfo, value: str) -> bool:
 
 async def _locator_for(page: Page, field: FormFieldInfo):
     """Build a Playwright locator for a field. Returns None if unresolvable."""
-    # 1. by id
+    # 1. by id — attribute selector, NOT "#id": Greenhouse field ids are
+    # numeric ("4024732002") and "#4024732002" is an invalid CSS selector
+    # that crashes querySelectorAll and sinks the whole application
     if field.field_id and not field.field_id.startswith(("grp_", "combo_", "field_")):
-        loc = page.locator(f"#{_css_escape(field.field_id)}")
+        fid = field.field_id.replace("\\", "\\\\").replace('"', '\\"')
+        loc = page.locator(f'[id="{fid}"]')
         if await loc.count() > 0:
             return loc.first
     # 2. by name attribute

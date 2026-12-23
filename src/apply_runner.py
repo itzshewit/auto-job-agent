@@ -201,10 +201,12 @@ async def run() -> dict[str, int]:
                                 error_log=result.error, screenshot_path=shot)
             stats["failed"] += 1
 
-        # human-like pacing: randomized gap between submissions
-        gap = random.uniform(SPACING_MIN, SPACING_MAX)
-        log.info("pacing next application in %.0fs", gap)
-        await asyncio.sleep(gap)
+        # human-like pacing: randomized gap between submissions — but only
+        # when another application is actually waiting (don't burn run time)
+        if await db.jobs_by_status("AUTO_QUEUED", limit=1):
+            gap = random.uniform(SPACING_MIN, SPACING_MAX)
+            log.info("pacing next application in %.0fs", gap)
+            await asyncio.sleep(gap)
 
     log.info("apply runner done: %s", stats)
     return stats

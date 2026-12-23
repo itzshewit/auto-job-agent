@@ -50,7 +50,7 @@ async def discover_new_slugs(db: Database | None = None) -> dict[str, list[str]]
         return {}
 
     queries = discovery.get("queries", [])
-    found: dict[str, set[str]] = {"greenhouse": set(), "lever": set(), "ashby": set()}
+    found: dict[str, set[str]] = {p: set() for p in PROVIDER_PATTERNS}
 
     def _search() -> None:
         with DDGS() as ddgs:

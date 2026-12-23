@@ -230,10 +230,15 @@ class Database:
             return cur.rowcount > 0
 
     async def active_sources(self, provider: str | None = None) -> list[dict[str, Any]]:
-        q = "SELECT * FROM ats_sources WHERE active=1"
+        # oldest-scraped first so every board rotates through the per-run
+        # batch limit instead of the same first N slugs being fetched forever
+        q = ("SELECT * FROM ats_sources WHERE active=1 "
+             "ORDER BY COALESCE(last_scraped_at,'') ASC")
         args: tuple[Any, ...] = ()
         if provider:
-            q += " AND provider=?"
+            # provider filter must go into WHERE, not after ORDER BY
+            q = ("SELECT * FROM ats_sources WHERE active=1 AND provider=? "
+                 "ORDER BY COALESCE(last_scraped_at,'') ASC")
             args = (provider,)
         async with self.session() as conn:
             cur = await conn.execute(q, args)

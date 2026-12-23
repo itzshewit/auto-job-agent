@@ -78,6 +78,23 @@ EXTRA_BOARD_SCRAPERS = {
 
 AUTO_APPLY_PROVIDERS = ("greenhouse", "lever", "ashby")
 
+# the apply URL must actually live on the ATS domain — RSS/list jobs often
+# carry ats_provider="greenhouse" while linking to a company careers page
+# (?gh_jid=...), which the engine cannot submit through reliably
+_APPLY_DOMAINS = {
+    "greenhouse": "greenhouse.io",
+    "lever": "lever.co",
+    "ashby": "ashbyhq.com",
+}
+
+
+def _auto_apply_supported(posting: JobPosting) -> bool:
+    if posting.ats_provider not in AUTO_APPLY_PROVIDERS:
+        return False
+    domain = _APPLY_DOMAINS.get(posting.ats_provider, "")
+    target = (posting.apply_url or posting.url or "").lower()
+    return domain in target
+
 
 def _alert_crash(exc: BaseException) -> None:
     """Best-effort Telegram crash alert (sync context)."""
@@ -187,11 +204,15 @@ async def run_harvest() -> dict[str, int]:
     stats = {"fetched": 0, "duplicates": 0, "filtered": 0, "scored": 0,
              "auto_queued": 0, "pending": 0, "manual": 0, "errors": 0}
 
-    # give FAILED jobs from previous days another chance (transient API errors)
+    # give FAILED jobs from previous days another chance — but ONLY scoring
+    # failures. Apply-stage failures stay permanent so a job can never be
+    # re-queued and double-applied after its row is deleted.
     try:
         async with db.session() as conn:
             await conn.execute(
-                "DELETE FROM jobs WHERE status='FAILED' AND created_at < datetime('now','-1 day')"
+                "DELETE FROM jobs WHERE status='FAILED' "
+                "AND error_log LIKE 'scoring error%' "
+                "AND created_at < datetime('now','-1 day')"
             )
             await conn.commit()
     except Exception:
@@ -200,6 +221,17 @@ async def run_harvest() -> dict[str, int]:
     postings = await collect_jobs(db)
     stats["fetched"] = len(postings)
     log.info("Harvested %d raw postings", len(postings))
+
+    # load the full known-URL set once — per-posting get_job_by_url() opens a
+    # fresh SQLite connection each call (12k+ connections/run was a major
+    # bottleneck); in-memory dedupe is equivalent since url is UNIQUE
+    known_urls: set[str] = set()
+    try:
+        async with db.session() as conn:
+            cur = await conn.execute("SELECT url FROM jobs")
+            known_urls = {r["url"] for r in await cur.fetchall()}
+    except Exception as e:
+        log.warning("known-url preload failed, falling back to per-job lookup: %s", e)
 
     # 24h discovery check
     last_disc = await db.get_state("last_discovery", "")
@@ -222,16 +254,22 @@ async def run_harvest() -> dict[str, int]:
     postings.sort(key=lambda p: _relevance(p, profile), reverse=True)
 
     for posting in postings:
-        # dedupe
-        existing = await db.get_job_by_url(posting.url)
-        if existing:
-            stats["duplicates"] += 1
-            continue
+        # dedupe (in-memory set; fall back to DB lookup if preload failed)
+        if known_urls:
+            if posting.url in known_urls:
+                stats["duplicates"] += 1
+                continue
+        else:
+            existing = await db.get_job_by_url(posting.url)
+            if existing:
+                stats["duplicates"] += 1
+                continue
 
         # deterministic pre-filter
         fr = rule_filter.evaluate(posting)
         if not fr.passed:
             await db.upsert_job({**posting.to_db_dict(), "status": "FILTERED_OUT"})
+            known_urls.add(posting.url)
             stats["filtered"] += 1
             continue
 
@@ -239,6 +277,7 @@ async def run_harvest() -> dict[str, int]:
         if job_id is None:
             stats["duplicates"] += 1
             continue
+        known_urls.add(posting.url)
 
         # LLM scoring with daily free-tier budget; heuristic fallback beyond it
         # or whenever the LLM call itself fails (429/5xx) — never lose a job to FAILED
@@ -293,6 +332,12 @@ async def run_harvest() -> dict[str, int]:
         log.warning("re-evaluation pass failed: %s", e)
 
     log.info("Harvest complete: %s", stats)
+    try:
+        await db.set_state("last_harvest",
+                           __import__("datetime").datetime.now(
+                               __import__("datetime").timezone.utc).isoformat())
+    except Exception:
+        pass
     await _send_digest(stats, new_manual, new_pending)
     return stats
 
@@ -329,11 +374,13 @@ async def _route_evaluation(
     # ghost/spam or LLM-rejected -> out, regardless of score
     if (not ev.is_eligible_globally or ev.score < apply_min
             or not getattr(ev, "is_genuine_active_role", True)
-            or getattr(ev, "decision", "AUTO_APPLY") == "SKIP"):
+            or getattr(ev, "decision", "AUTO_APPLY") == "SKIP"
+            or getattr(ev, "location_verdict", "") == "REJECT_GEO_LOCKED"
+            or getattr(ev, "graduation_date_compatible", True) is False):
         await db.set_status(job_id, "FILTERED_OUT", ev.reasoning)
         return
 
-    supported = posting.ats_provider in AUTO_APPLY_PROVIDERS
+    supported = _auto_apply_supported(posting)
     if supported and used_llm:
         # full auto-apply: worker fills & submits without human approval
         await db.set_status(job_id, "AUTO_QUEUED")
@@ -393,6 +440,7 @@ async def _reevaluate(
             if not only_thin_desc:
                 await db.update_job(
                     row["id"],
+                    status="FILTERED_OUT",
                     drafted_answers={"fit": {
                         "decision": "SKIP",
                         "disqualification_reason": "; ".join(fr.reasons)[:300],

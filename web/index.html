@@ -119,6 +119,8 @@
       <h1>Dashboard</h1>
       <div class="sub" id="dashsub"></div>
       <div class="grid cards" id="statcards"></div>
+      <div class="panel"><h2>Pipeline breakdown</h2><div id="pipelinecounts" class="row" style="gap:10px;flex-wrap:wrap"></div></div>
+      <div class="panel"><h2>Apply queue — next up for submission</h2><div id="applyqueue"></div></div>
       <div class="panel"><h2>Top pending approvals</h2><div id="pendinglist"></div></div>
       <div class="panel"><h2>Today's agent activity</h2><div id="todayactivity"></div></div>
     </div>
@@ -220,6 +222,21 @@ async function loadDashboard(){
     <div class="card amber"><div class="num">${o.pending_approvals ?? 0}</div><div class="lbl">Pending approval</div></div>
     <div class="card green"><div class="num">${o.applied_today ?? 0}/${o.max_applications_per_day ?? '–'}</div><div class="lbl">Applied today</div></div>
     <div class="card"><div class="num">${o.paused?'⏸':'▶️'}</div><div class="lbl">${o.paused?'Paused':'Running'}</div></div>`;
+  // pipeline breakdown chips
+  const sc = o.status_counts || {};
+  const order = ['AUTO_QUEUED','APPLIED','PENDING_APPROVAL','MANUAL_ONLY','DISCOVERED','FAILED','SKIPPED','OFFER','INTERVIEW','FILTERED_OUT'];
+  const labels = {AUTO_QUEUED:'Queued to apply',APPLIED:'Applied',PENDING_APPROVAL:'Pending review',MANUAL_ONLY:'Manual apply',DISCOVERED:'Discovered',FAILED:'Failed',SKIPPED:'Skipped',OFFER:'Offers',INTERVIEW:'Interviews',FILTERED_OUT:'Filtered out'};
+  $('#pipelinecounts').innerHTML = order.filter(s=>sc[s]).map(s=>
+    `<span class="pill ${s}" style="font-size:13px;padding:6px 12px">${labels[s]||s}: <b>${sc[s]}</b></span>`).join('')
+    || '<span class="muted">No jobs yet.</span>';
+  // apply queue preview
+  const q = await api('/api/jobs?status=AUTO_QUEUED&limit=10');
+  $('#applyqueue').innerHTML = q.jobs.length ? `<table><tr><th>Score</th><th>Company</th><th>Role</th><th>Location</th><th>ATS</th><th></th></tr>` +
+    q.jobs.map(j=>`<tr><td class="score ${cls(j.match_score)}">${j.match_score??'—'}</td>
+      <td><b>${esc(j.company)}</b></td><td>${esc(j.title)}</td>
+      <td class="muted">${esc(j.location||'Remote')}</td><td>${esc(j.ats_provider)}</td>
+      <td><button class="small ghost" onclick="openJob(${j.id})">Detail</button></td></tr>`).join('') + '</table>'
+    : '<p class="muted">Queue is empty — the agent queues jobs automatically after AI scoring (threshold 82+). New matches appear here within hours of each harvest.</p>';
   const pend = await api('/api/jobs?status=PENDING_APPROVAL&limit=8');
   $('#pendinglist').innerHTML = pend.jobs.length ? `<table><tr><th>Score</th><th>Company</th><th>Role</th><th>Location</th><th></th></tr>` +
     pend.jobs.map(j=>`<tr><td class="score ${cls(j.match_score)}">${j.match_score??'—'}</td>
@@ -241,7 +258,7 @@ async function loadDashboard(){
   $('#sysfoot').textContent = 'auto-job-agent · dashboard';
 }
 function cls(s){ return s==null?'': s>=90?'hi': s>=75?'mid':'lo'; }
-function esc(s){ return (s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+function esc(s){ return String(s ?? "").replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
 // ---------- jobs ----------
 async function loadJobs(){
@@ -253,7 +270,7 @@ async function loadJobs(){
       <td><b>${esc(j.company)}</b></td><td>${esc(j.title)}</td>
       <td class="muted">${esc(j.location||'Remote')}</td><td>${esc(j.ats_provider)}</td>
       <td><span class="pill ${j.status}">${j.status}</span></td>
-      <td class="muted">${(j.created_at||'').slice(0,10)}</td>
+      <td class="muted">${(j.posted_at||j.created_at||'').slice(0,10)}</td>
       <td><button class="small ghost" onclick="openJob(${j.id})">Open</button></td></tr>`).join('');
 }
 async function loadApplied(){ tableJobs('APPLIED,AUTO_QUEUED'); }
@@ -265,16 +282,17 @@ async function tableJobs(statuses){
   }
   rows.sort((a,b)=>(b.match_score||0)-(a.match_score||0));
   const el = statuses.includes('OFFER')? '#offerstable':'#appliedtable';
-  $(el).innerHTML = `<tr><th>Score</th><th>Company</th><th>Role</th><th>Location</th><th>Status</th><th>Apply link</th><th>Actions</th></tr>` +
+  $(el).innerHTML = `<tr><th>Score</th><th>Company</th><th>Role</th><th>Location</th><th>Status</th><th>Note</th><th>Apply link</th><th>Actions</th></tr>` +
     (rows.length? rows.map(j=>`<tr>
       <td class="score ${cls(j.match_score)}">${j.match_score??'—'}</td>
       <td><b>${esc(j.company)}</b></td><td>${esc(j.title)}</td><td class="muted">${esc(j.location||'Remote')}</td>
       <td><span class="pill ${j.status}">${j.status}</span></td>
+      <td class="muted" style="font-size:12px">${esc(j.error_log||(j.drafted_answers?.fit?.role_category)||'')}</td>
       <td><a href="${j.apply_url}" target="_blank">apply ↗</a></td>
       <td class="row" style="gap:4px">
         ${j.status==='APPLIED'?`<button class="small" onclick="setStatus(${j.id},'OFFER')">★ Offer</button><button class="small ghost" onclick="setStatus(${j.id},'INTERVIEW')">Interview</button>`:''}
         <button class="small ghost" onclick="openJob(${j.id})">Detail</button></td></tr>`).join('')
-    : `<tr><td colspan="7" class="muted" style="padding:24px">No jobs in this category yet.</td></tr>`);
+    : `<tr><td colspan="8" class="muted" style="padding:24px">No jobs in this category yet.</td></tr>`);
 }
 async function setStatus(id,status){
   await api(`/api/jobs/${id}/status`,{method:'POST',body:JSON.stringify({status})});

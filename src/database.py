@@ -162,6 +162,18 @@ class Database:
             )
             return [dict(r) for r in await cur.fetchall()]
 
+    async def reeval_candidates(self, limit: int = 120) -> list[dict[str, Any]]:
+        """Previously scored jobs worth re-evaluating under newer prompts:
+        pending-review and filtered-out rows that already have a match_score."""
+        async with self.session() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM jobs WHERE status IN ('PENDING_APPROVAL','FILTERED_OUT') "
+                "AND match_score IS NOT NULL AND match_score >= 40 "
+                "ORDER BY match_score DESC LIMIT ?",
+                (limit,),
+            )
+            return [dict(r) for r in await cur.fetchall()]
+
     async def jobs_by_status(self, status: str, limit: int = 100) -> list[dict[str, Any]]:
         async with self.session() as conn:
             cur = await conn.execute(

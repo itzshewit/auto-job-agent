@@ -98,10 +98,11 @@ async def _ashby(client: httpx.AsyncClient, url: str) -> str:
     return "\n".join(p for p in parts if p)
 
 
+# note: ashby per-job endpoint requires auth -> skipped; synthesized row
+# context is used instead
 _ENRICHERS = {
     "greenhouse": _greenhouse,
     "lever": _lever,
-    "ashby": _ashby,
 }
 
 

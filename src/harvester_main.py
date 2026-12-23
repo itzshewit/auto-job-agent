@@ -272,58 +272,134 @@ async def run_harvest() -> dict[str, int]:
             stats["errors"] += 1
             continue
 
-        answers = {
-            "tailored_cover_letter": ev.tailored_cover_letter,
-            "key_highlights": ev.key_highlights,
-            "fit": {
-                "role_category": getattr(ev, "role_category", "OTHER"),
-                "location_verdict": getattr(ev, "location_verdict", ""),
-                "extracted_ats_keywords": getattr(ev, "extracted_ats_keywords", []),
-                "matching_candidate_projects": getattr(ev, "matching_candidate_projects", []),
-                "experience_gap_analysis": getattr(ev, "experience_gap_analysis", ""),
-                "decision": getattr(ev, "decision", ""),
-                "disqualification_reason": getattr(ev, "disqualification_reason", None),
-            },
-        }
-        await db.update_job(
-            job_id,
-            match_score=ev.score,
-            match_reasoning=ev.reasoning,
-            drafted_answers=answers,
+        await _route_evaluation(
+            db, job_id, posting, ev, used_llm, apply_min,
+            stats, new_pending, new_manual,
         )
-        stats["scored"] += 1
-
-        # ghost/spam or LLM-rejected -> out, regardless of score
-        if (not ev.is_eligible_globally or ev.score < apply_min
-                or not getattr(ev, "is_genuine_active_role", True)
-                or getattr(ev, "decision", "AUTO_APPLY") == "SKIP"):
-            await db.set_status(job_id, "FILTERED_OUT", ev.reasoning)
-            continue
-
-        supported = posting.ats_provider in AUTO_APPLY_PROVIDERS
-        if supported and used_llm:
-            # full auto-apply: worker fills & submits without human approval
-            await db.set_status(job_id, "AUTO_QUEUED")
-            stats["auto_queued"] += 1
-        elif supported:
-            # heuristic-scored only -> human glance on dashboard first
-            await db.set_status(job_id, "PENDING_APPROVAL")
-            stats["pending"] += 1
-            new_pending.append({"t": posting.title, "c": posting.company,
-                                "s": ev.score, "u": posting.apply_url})
-        else:
-            # complex/manual portal -> dashboard card with link + drafted answers
-            await db.set_status(job_id, "MANUAL_ONLY", "unsupported ATS portal")
-            stats["manual"] += 1
-            new_manual.append({"t": posting.title, "c": posting.company,
-                               "s": ev.score, "u": posting.apply_url})
 
         # polite delay between LLM calls (free-tier rate limits)
         await asyncio.sleep(s.llm_call_delay_seconds if llm.providers else 0.05)
 
+    # second pass: re-score previously evaluated jobs under the CURRENT prompt —
+    # this is what refills the apply queue as filters/prompts improve over time
+    try:
+        await _reevaluate(db, llm, profile, apply_min, stats,
+                          new_pending, new_manual)
+    except Exception as e:
+        log.warning("re-evaluation pass failed: %s", e)
+
     log.info("Harvest complete: %s", stats)
     await _send_digest(stats, new_manual, new_pending)
     return stats
+
+
+def _fit_payload(ev) -> dict:
+    return {
+        "tailored_cover_letter": ev.tailored_cover_letter,
+        "key_highlights": ev.key_highlights,
+        "fit": {
+            "role_category": getattr(ev, "role_category", "OTHER"),
+            "location_verdict": getattr(ev, "location_verdict", ""),
+            "extracted_ats_keywords": getattr(ev, "extracted_ats_keywords", []),
+            "matching_candidate_projects": getattr(ev, "matching_candidate_projects", []),
+            "experience_gap_analysis": getattr(ev, "experience_gap_analysis", ""),
+            "decision": getattr(ev, "decision", ""),
+            "disqualification_reason": getattr(ev, "disqualification_reason", None),
+        },
+    }
+
+
+async def _route_evaluation(
+    db: Database, job_id: int, posting: JobPosting, ev, used_llm: bool,
+    apply_min: int, stats: dict, new_pending: list, new_manual: list,
+) -> None:
+    """Persist evaluation + route job to AUTO_QUEUED / PENDING / MANUAL / OUT."""
+    await db.update_job(
+        job_id,
+        match_score=ev.score,
+        match_reasoning=ev.reasoning,
+        drafted_answers=_fit_payload(ev),
+    )
+    stats["scored"] += 1
+
+    # ghost/spam or LLM-rejected -> out, regardless of score
+    if (not ev.is_eligible_globally or ev.score < apply_min
+            or not getattr(ev, "is_genuine_active_role", True)
+            or getattr(ev, "decision", "AUTO_APPLY") == "SKIP"):
+        await db.set_status(job_id, "FILTERED_OUT", ev.reasoning)
+        return
+
+    supported = posting.ats_provider in AUTO_APPLY_PROVIDERS
+    if supported and used_llm:
+        # full auto-apply: worker fills & submits without human approval
+        await db.set_status(job_id, "AUTO_QUEUED")
+        stats["auto_queued"] += 1
+    elif supported:
+        # heuristic-scored only -> human glance on dashboard first
+        await db.set_status(job_id, "PENDING_APPROVAL")
+        stats["pending"] += 1
+        new_pending.append({"t": posting.title, "c": posting.company,
+                            "s": ev.score, "u": posting.apply_url})
+    else:
+        # complex/manual portal -> dashboard card with link + drafted answers
+        await db.set_status(job_id, "MANUAL_ONLY", "unsupported ATS portal")
+        stats["manual"] += 1
+        new_manual.append({"t": posting.title, "c": posting.company,
+                           "s": ev.score, "u": posting.apply_url})
+
+
+async def _reevaluate(
+    db: Database, llm, profile, apply_min: int,
+    stats: dict, new_pending: list, new_manual: list,
+) -> None:
+    """Re-score stored jobs (PENDING_APPROVAL / FILTERED_OUT with a score)
+    under the current prompt so improved filters can promote them."""
+    s = get_settings()
+    candidates = await db.reeval_candidates(limit=120)
+    if not candidates:
+        return
+    log.info("re-evaluating %d stored jobs", len(candidates))
+    n = 0
+    for row in candidates:
+        if not llm.providers or not await _llm_budget_ok(db):
+            break
+        # skip jobs already LLM-evaluated under the current schema
+        # (heuristic "REVIEW" verdicts remain eligible for a real LLM pass)
+        try:
+            prev = json.loads(row.get("drafted_answers_json") or "{}")
+            if (prev.get("fit") or {}).get("decision") in ("AUTO_APPLY", "SKIP"):
+                continue
+        except Exception:
+            pass
+        posting = JobPosting(
+            external_id=row.get("external_id") or "",
+            ats_provider=row.get("ats_provider") or "other",
+            company=row.get("company") or "",
+            title=row.get("title") or "",
+            location=row.get("location") or "",
+            url=row.get("url") or "",
+            apply_url=row.get("apply_url") or row.get("url") or "",
+            description_raw=row.get("description_raw") or "",
+        )
+        try:
+            ev = await llm.evaluate_job(
+                company=posting.company, title=posting.title,
+                location=posting.location, ats_provider=posting.ats_provider,
+                description=posting.description_raw,
+                profile_text=profile.to_prompt_context(),
+            )
+            await _llm_budget_consume(db)
+        except Exception as e:
+            log.warning("re-eval LLM failed for job %s: %s", row.get("id"), e)
+            continue
+        await _route_evaluation(
+            db, row["id"], posting, ev, True, apply_min,
+            stats, new_pending, new_manual,
+        )
+        n += 1
+        await asyncio.sleep(s.llm_call_delay_seconds)
+    stats["reevaled"] = n
+    log.info("re-evaluation done: %d jobs", n)
 
 
 async def _send_digest(stats: dict, manual: list[dict], pending: list[dict]) -> None:

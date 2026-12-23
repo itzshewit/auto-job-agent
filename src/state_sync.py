@@ -22,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from config import BASE_DIR, get_settings  # noqa: E402
+from config import BASE_DIR, get_settings, load_profile  # noqa: E402
 from database import Database  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -144,7 +144,10 @@ async def export_state(db: Database, run_stats: dict | None = None) -> None:
         + status_counts.get("AUTO_QUEUED", 0),
         "applied_today": applied_today,
         "today_applied_jobs": today_applied,
-        "max_applications_per_day": s.max_applications_per_day,
+        "max_applications_per_day": (
+            load_profile().autonomy.max_applications_per_day
+            or s.max_applications_per_day
+        ),
         "paused": await db.is_paused(),
         "dry_run": s.dry_run,
         "last_harvest": await db.get_state("last_harvest", "") or _now(),

@@ -476,6 +476,12 @@ async def _main() -> None:
     try:
         stats = await run_harvest()
         log.info("done: %s", stats)
+        try:
+            stats_path = Path(get_settings().log_dir) / "harvest_stats.json"
+            stats_path.parent.mkdir(parents=True, exist_ok=True)
+            stats_path.write_text(json.dumps(stats), encoding="utf-8")
+        except Exception:
+            pass
     except Exception as e:
         log.exception("harvester fatal")
         _alert_crash(e)

@@ -94,6 +94,26 @@ async def export_state(db: Database, run_stats: dict | None = None) -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     s = get_settings()
 
+    # pipeline steps write their stats to logs/*.json — merge them so the
+    # dashboard "agent activity" panel works without workflow changes
+    if run_stats is None:
+        run_stats = {}
+        for key, fn in (("harvester", "harvest_stats.json"),
+                        ("apply_runner", "apply_stats.json")):
+            p = BASE_DIR / "logs" / fn
+            if p.exists():
+                try:
+                    run_stats[key] = json.loads(p.read_text(encoding="utf-8"))
+                except Exception:
+                    pass
+        # flat keys the dashboard reads directly
+        h = run_stats.get("harvester") or {}
+        for k, v in h.items():
+            run_stats.setdefault(k, v)
+        a = run_stats.get("apply_runner") or {}
+        run_stats["applied"] = a.get("applied", 0)
+        run_stats["manual"] = a.get("manual", 0) + h.get("manual", 0)
+
     async with db.session() as conn:
         cur = await conn.execute(
             f"SELECT {', '.join(SLIM_FIELDS)} FROM jobs "

@@ -214,6 +214,12 @@ async def _main() -> None:
     try:
         stats = await run()
         print(json.dumps(stats))
+        try:
+            p = Path(get_settings().log_dir) / "apply_stats.json"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(stats), encoding="utf-8")
+        except Exception:
+            pass
     except Exception:
         log.exception("apply runner fatal")
         tb = traceback.format_exc()

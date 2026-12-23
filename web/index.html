@@ -306,6 +306,22 @@ async function openJob(id){
       <b>Match reasoning</b><span>${esc(j.match_reasoning||'—')}</span>
       ${j.error_log?`<b>Error</b><span style="color:var(--bad)">${esc(j.error_log)}</span>`:''}
     </div>
+    ${ans.fit?`<h2>AI fit analysis</h2><div class="kv" style="margin-bottom:10px">
+      ${ans.fit.role_category?`<b>Category</b><span>${esc(ans.fit.role_category)}</span>`:''}
+      ${ans.fit.location_verdict?`<b>Location verdict</b><span>${esc(ans.fit.location_verdict)}</span>`:''}
+      ${ans.fit.decision?`<b>Decision</b><span>${esc(ans.fit.decision)}</span>`:''}
+      ${ans.fit.experience_gap_analysis?`<b>Experience gap</b><span>${esc(ans.fit.experience_gap_analysis)}</span>`:''}
+      ${ans.fit.disqualification_reason?`<b>Disqualified because</b><span style="color:var(--bad)">${esc(ans.fit.disqualification_reason)}</span>`:''}
+      ${(ans.fit.extracted_ats_keywords||[]).length?`<b>ATS keywords</b><span>${esc(ans.fit.extracted_ats_keywords.join(', '))}</span>`:''}
+      ${(ans.fit.matching_candidate_projects||[]).length?`<b>Matching projects</b><span>${esc(ans.fit.matching_candidate_projects.join(', '))}</span>`:''}
+    </div>`:''}
+    ${ans.tailored_resume?`<h2>Tailored resume (submitted PDF)</h2>
+      <div class="kv" style="margin-bottom:8px">
+        ${ans.tailored_resume.headline?`<b>Headline</b><span>${esc(ans.tailored_resume.headline)}</span>`:''}
+        ${ans.tailored_resume.summary?`<b>Summary</b><span>${esc(ans.tailored_resume.summary)}</span>`:''}
+        ${(ans.tailored_resume.skills||[]).length?`<b>Skills (ordered)</b><span>${esc(ans.tailored_resume.skills.join(' · '))}</span>`:''}
+      </div>
+      ${(ans.tailored_resume.projects||[]).map(p=>`<div style="margin-bottom:8px"><b>${esc(p.name)}</b><ul style="font-size:13px;padding-left:18px;margin:2px 0">${(p.bullets||[]).map(b=>`<li>${esc(b)}</li>`).join('')}</ul></div>`).join('')}`:''}
     ${ans.tailored_cover_letter?`<h2>Cover letter draft</h2><p style="white-space:pre-wrap;font-size:14px;background:#f8faff;padding:12px;border-radius:10px">${esc(ans.tailored_cover_letter)}</p>`:''}
     ${ans.key_highlights?`<h2>Highlights</h2><ul style="font-size:14px;padding-left:20px">${(ans.key_highlights||[]).map(h=>`<li>${esc(h)}</li>`).join('')}</ul>`:''}
     ${ans.answers?`<h2>Form answers</h2><pre style="font-size:12.5px;background:#0d1526;color:#cdd6ea;padding:12px;border-radius:10px;overflow:auto">${esc(JSON.stringify(ans.answers,null,2))}</pre>`:''}

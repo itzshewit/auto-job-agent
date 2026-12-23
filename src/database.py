@@ -177,7 +177,8 @@ class Database:
     async def jobs_by_status(self, status: str, limit: int = 100) -> list[dict[str, Any]]:
         async with self.session() as conn:
             cur = await conn.execute(
-                "SELECT * FROM jobs WHERE status=? ORDER BY created_at DESC LIMIT ?",
+                "SELECT * FROM jobs WHERE status=? "
+                "ORDER BY COALESCE(match_score,0) DESC, created_at DESC LIMIT ?",
                 (status, limit),
             )
             return [dict(r) for r in await cur.fetchall()]
@@ -230,6 +231,15 @@ class Database:
         async with self.session() as conn:
             cur = await conn.execute(q, args)
             return [dict(r) for r in await cur.fetchall()]
+
+    async def deactivate_source(self, provider: str, slug: str) -> None:
+        """Permanently retire a dead board slug (404s) so we stop retrying it."""
+        async with self.session() as conn:
+            await conn.execute(
+                "UPDATE ats_sources SET active=0 WHERE provider=? AND company_slug=?",
+                (provider, slug),
+            )
+            await conn.commit()
 
     async def mark_source_scraped(self, source_id: int) -> None:
         async with self.session() as conn:

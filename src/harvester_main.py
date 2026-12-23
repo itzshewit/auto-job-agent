@@ -120,6 +120,8 @@ async def collect_jobs(db: Database) -> list[JobPosting]:
                     await db.mark_source_scraped(src["id"])
                 except Exception as e:
                     log.warning("board %s/%s failed: %s", provider, src["company_slug"], e)
+                    if "404" in str(e):
+                        await db.deactivate_source(provider, src["company_slug"])
 
     # slug-based boards (smartrecruiters, recruitee, personio)
     async with SmartRecruitersScraper(timeout=s.request_timeout_seconds) as sr, \
@@ -135,6 +137,8 @@ async def collect_jobs(db: Database) -> list[JobPosting]:
                     await db.mark_source_scraped(src["id"])
                 except Exception as e:
                     log.warning("board %s/%s failed: %s", provider, src["company_slug"], e)
+                    if "404" in str(e):
+                        await db.deactivate_source(provider, src["company_slug"])
 
     # RSS feeds
     for cls in RSS_SCRAPERS:

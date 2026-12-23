@@ -65,8 +65,30 @@ ELIGIBILITY MATRIX (apply in order):
    offering visa sponsorship AND relocation assistance ->
    role_category VISA_SPONSORED_RELOCATION, location_verdict VISA_SPONSORED.
 
+FIELD RELEVANCE (hard gate):
+- The candidate's fields are SOFTWARE roles only: software engineering,
+  web/backend/frontend/full-stack development, mobile/app development
+  (Android/Kotlin), DevOps, QA, security engineering, and closely related
+  technical IC roles. Sales, marketing, HR/people ops, finance, legal,
+  healthcare, teaching, retail, logistics, and generic customer support are
+  OUT OF FIELD -> decision="SKIP" regardless of pay or remote status.
+- Technical-support or solutions-engineer roles count ONLY if the posting is
+  genuinely engineering-heavy (building/debugging software, not just tickets).
+
+SCAM / GENUINENESS:
+- is_genuine_active_role=false for: paid-training schemes, application or
+  processing fees, "DM/WhatsApp/Telegram to apply", commission-only roles,
+  guaranteed-income claims, crypto/MLM funnels, expired requisitions, or
+  postings that are clearly recycled spam.
+- Freshness: if the posting shows an application deadline already passed or a
+  post date older than ~5 weeks with no signs of renewal, treat as stale ->
+  decision="SKIP".
+
 HARD REJECTIONS (decision="SKIP", score < 30):
 - Unpaid internships with no return/full-time conversion path.
+- Any internship that is unpaid AND offers no conversion path — always SKIP.
+- Paid internships: ANY paid rate is acceptable (USD, EUR, CAD, AUD or
+  equivalent contractor rate) — do not penalize for modest pay.
 - Roles requiring 3+ years of professional experience, or Senior/Staff/
   Principal/Lead/Manager/Director titles.
 - "Must be authorized to work in US/UK/EU" WITHOUT sponsorship offered.

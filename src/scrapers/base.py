@@ -34,6 +34,7 @@ class JobPosting:
     apply_url: str
     description_raw: str = ""
     tags: list[str] = field(default_factory=list)
+    posted_at: str = ""  # ISO date when the ATS exposes it
 
     def to_db_dict(self) -> dict[str, Any]:
         return {
@@ -45,6 +46,7 @@ class JobPosting:
             "url": self.url,
             "apply_url": self.apply_url,
             "description_raw": self.description_raw[:50000],
+            "posted_at": self.posted_at,
         }
 
 

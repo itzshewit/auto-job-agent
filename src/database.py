@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     screenshot_path TEXT,
     error_log TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    posted_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
@@ -96,6 +97,11 @@ class Database:
     async def init(self) -> None:
         async with self.session() as conn:
             await conn.executescript(SCHEMA)
+            # lightweight migration for DBs created before posted_at existed
+            try:
+                await conn.execute("ALTER TABLE jobs ADD COLUMN posted_at TEXT")
+            except Exception:
+                pass
             await conn.commit()
 
     # ---------- jobs ----------
@@ -106,8 +112,8 @@ class Database:
             cur = await conn.execute(
                 """INSERT OR IGNORE INTO jobs
                    (external_id, ats_provider, company, title, location, url,
-                    apply_url, description_raw, status)
-                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                    apply_url, description_raw, status, posted_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
                 (
                     job.get("external_id"),
                     job.get("ats_provider"),
@@ -118,6 +124,7 @@ class Database:
                     job["apply_url"],
                     job.get("description_raw"),
                     job.get("status", "DISCOVERED"),
+                    job.get("posted_at") or None,
                 ),
             )
             await conn.commit()

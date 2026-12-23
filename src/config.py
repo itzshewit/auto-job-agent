@@ -85,7 +85,9 @@ class Project(BaseModel):
 
 
 class Preferences(BaseModel):
+    model_config = {"extra": "allow"}
     target_roles: list[str] = Field(default_factory=list)
+    target_fields: list[str] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
     years_of_experience: float = 0
     desired_salary_usd: str = ""

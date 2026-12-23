@@ -33,7 +33,7 @@ MAX_EXPORTED_JOBS = 6000
 SLIM_FIELDS = [
     "id", "external_id", "ats_provider", "company", "title", "location",
     "url", "apply_url", "match_score", "match_reasoning", "status",
-    "screenshot_path", "error_log", "created_at", "updated_at",
+    "screenshot_path", "error_log", "created_at", "updated_at", "posted_at",
     "drafted_answers_json",
 ]
 

@@ -445,10 +445,13 @@ def _relevance(posting: JobPosting, profile) -> int:
 
     skills = {s.lower() for s in profile.preferences.skills if len(s) > 2}
     roles = {r.lower() for r in profile.preferences.target_roles}
-    hay = (f"{posting.title} {posting.location} {posting.description_raw[:4000]}").lower()
+    fields = {f.lower() for f in getattr(profile.preferences, "target_fields", []) or []}
+    hay = (f"{posting.title} {posting.location} {posting.description_raw[:4000]}" +
+           (" " + posting.posted_at if getattr(posting, "posted_at", "") else "")).lower()
     hits = sum(1 for s in skills if s in hay)
     role_hits = sum(1 for r in roles if any(w in hay for w in r.split() if len(w) > 3))
-    score = hits * 3 + role_hits * 5
+    field_hits = sum(1 for f in fields if f in hay)
+    score = hits * 3 + role_hits * 5 + field_hits * 4
     # prioritize early-career postings (internships, co-ops, new-grad) —
     # they are the candidate's strongest realistic channel
     if re.search(r"\b(intern|internship|co-?op|new[\s-]?grad|graduate|early[\s-]?career|junior|entry[\s-]?level)\b", posting.title, re.I):

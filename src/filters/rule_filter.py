@@ -74,10 +74,49 @@ GEO_PIN_LOCATION = re.compile(
     re.I,
 )
 
-# obvious spam / non-job patterns
+# obvious spam / scam / non-job patterns
 SPAM_RE = re.compile(
     r"\b(earn\s+\$|make\s+money\s+fast|work\s+from\s+home\s+no\s+experience\s+needed|"
-    r"crypto\s+airdrop|nft\s+migration|onlyfans|adult\s+content|click\s+here\s+to\s+earn)\b",
+    r"crypto\s+airdrop|nft\s+migration|onlyfans|adult\s+content|click\s+here\s+to\s+earn|"
+    r"paid\s+training|pay\s+to\s+apply|application\s+fee|processing\s+fee|"
+    r"whatsapp\s+(me\s+)?(at|on)|telegram\s+(me\s+)?(at|on)|dm\s+me\s+to\s+apply|"
+    r"commission[\s-]?only|no\s+experience\s+needed.{0,30}(earn|\$|money)|"
+    r" Guaranteed\s|risk[\s-]?free\s+(income|profit)|passive\s+income)\b",
+    re.I,
+)
+
+# titles in fields completely unrelated to software/tech — instant reject
+# (checked against the TITLE only; "customer support engineer" stays allowed
+# because it contains a tech keyword checked below)
+OFF_FIELD_TITLE = re.compile(
+    r"\b(sales|account\s+executive|business\s+development|marketing|"
+    r"content\s+writer|copywriter|seo\s+specialist|social\s+media|"
+    r"recruiter|talent\s+acquisition|hr\s+generalist|people\s+(ops|partner|operations)|"
+    r"office\s+manager|executive\s+assistant|administrative|receptionist|"
+    r"accountant|accounting|finance|financial\s+analyst|auditor|"
+    r"nurse|medical|clinical|therapist|pharmacist|doctor|physician|"
+    r"teacher|professor|tutor|instructor|lecturer|"
+    r"driver|delivery|warehouse|logistics\s+coordinator|"
+    r"retail|cashier|barista|chef|cook|waiter|hospitality|"
+    r"lawyer|attorney|paralegal|legal|compliance\s+officer|"
+    r"insurance|real\s+estate|realtor|mortgage|loan\s+officer|"
+    r"fashion|makeup\s+artist|photographer|videographer|"
+    r"hrbp|payroll|benefits\s+specialist|office\s+coordinator|"
+    r"customer\s+service\s+(rep|agent|associate)|call\s+center)\b",
+    re.I,
+)
+
+# tech keywords that rescue a borderline title (e.g. "Technical Support Engineer")
+TECH_TITLE = re.compile(
+    r"\b(engineer|developer|programmer|software|web|mobile|android|ios|"
+    r"backend|front[\s-]?end|full[\s-]?stack|devops|sre|qa|quality\s+assurance|"
+    r"security|data\s+(engineer|scientist|analyst)|ml|machine\s+learning|"
+    r"ai|artificial\s+intelligence|cloud|infrastructure|platform|"
+    r"api|database|db|sql|automation|script|technical|it\s|ict|"
+    r"support\s+engineer|solutions?\s+engineer|firmware|embedded|"
+    r"blockchain|crypto|game\s+dev|unity|unreal|ar/vr|"
+    r"intern|internship|co-?op|new[\s-]?grad|graduate|junior|entry|associate|"
+    r"trainee|apprentice|fellow)\b",
     re.I,
 )
 
@@ -140,6 +179,22 @@ class RuleFilter:
         m = SENIORITY_BLOCKERS.search(title)
         if m:
             reasons.append(f"seniority blocker in title: '{m.group(0)}'")
+
+        # --- field relevance: title must be software/tech-related ---
+        if OFF_FIELD_TITLE.search(title) and not TECH_TITLE.search(title):
+            reasons.append("off-field role (not software/tech)")
+
+        # --- freshness: reject stale postings when the ATS exposes a date ---
+        posted = _get(job, "posted_at")
+        if posted:
+            try:
+                from datetime import datetime, timezone
+                dt = datetime.fromisoformat(posted.replace("Z", "+00:00"))
+                age_days = (datetime.now(timezone.utc) - dt).days
+                if age_days > 35:
+                    reasons.append(f"stale posting ({age_days} days old)")
+            except Exception:
+                pass
 
         # --- experience-level gate: candidate has ~1 year, graduating 2027 ---
         for m in YEARS_REQ_RE.finditer(text_all):

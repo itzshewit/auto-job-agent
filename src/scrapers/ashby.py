@@ -52,6 +52,7 @@ class AshbyScraper(BaseScraper):
                     apply_url=apply_url,
                     description_raw=strip_html(item.get("descriptionHtml", ""))
                     or strip_html(item.get("descriptionPlain", "")),
+                    posted_at=item.get("publishedAt") or "",
                 )
             )
         log.info("Ashby %s: %d jobs", slug, len(jobs))

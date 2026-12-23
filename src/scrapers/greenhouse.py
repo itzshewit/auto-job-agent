@@ -34,6 +34,7 @@ class GreenhouseScraper(BaseScraper):
                     url=item.get("absolute_url", ""),
                     apply_url=item.get("absolute_url", ""),
                     description_raw=strip_html(content) or content,
+                    posted_at=item.get("updated_at") or "",
                 )
             )
         log.info("Greenhouse %s: %d jobs", slug, len(jobs))

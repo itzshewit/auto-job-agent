@@ -11,6 +11,15 @@ log = logging.getLogger(__name__)
 API = "https://api.lever.co/v0/postings/{slug}?mode=json"
 
 
+def _lever_ts(ms) -> str:
+    """Lever createdAt is epoch milliseconds -> ISO string."""
+    try:
+        from datetime import datetime, timezone
+        return datetime.fromtimestamp(int(ms) / 1000, tz=timezone.utc).isoformat()
+    except Exception:
+        return ""
+
+
 class LeverScraper(BaseScraper):
     provider = "lever"
 
@@ -42,6 +51,7 @@ class LeverScraper(BaseScraper):
                     description_raw=item.get("descriptionPlain", "")
                     or item.get("description", ""),
                     tags=item.get("tags") or [],
+                    posted_at=_lever_ts(item.get("createdAt")),
                 )
             )
         log.info("Lever %s: %d jobs", slug, len(jobs))

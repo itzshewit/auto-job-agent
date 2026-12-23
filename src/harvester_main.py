@@ -357,14 +357,57 @@ async def _reevaluate(
     stats: dict, new_pending: list, new_manual: list,
 ) -> None:
     """Re-score stored jobs (PENDING_APPROVAL / FILTERED_OUT with a score)
-    under the current prompt so improved filters can promote them."""
+    under the current prompt so improved filters can promote them.
+
+    Ordering matters: the heuristic match_score is noisy (it once scored a
+    business analyst 89), so we fetch a wide pool, re-apply the free
+    deterministic rule filter, then rank by cheap keyword relevance before
+    spending any LLM calls."""
     s = get_settings()
-    candidates = await db.reeval_candidates(limit=120)
-    if not candidates:
+    rule_filter = RuleFilter()
+    rows = await db.reeval_candidates(limit=1500)
+    if not rows:
         return
-    log.info("re-evaluating %d stored jobs", len(candidates))
+
+    # build postings, drop deterministic failures for free, rank by relevance
+    pool: list[tuple[int, dict, JobPosting]] = []
+    for row in rows:
+        posting = JobPosting(
+            external_id=row.get("external_id") or "",
+            ats_provider=row.get("ats_provider") or "other",
+            company=row.get("company") or "",
+            title=row.get("title") or "",
+            location=row.get("location") or "",
+            url=row.get("url") or "",
+            apply_url=row.get("apply_url") or row.get("url") or "",
+            description_raw=row.get("description_raw") or "",
+            posted_at=row.get("posted_at") or "",
+        )
+        fr = rule_filter.evaluate(posting)
+        if not fr.passed:
+            # permanently exclude hard failures so they never re-enter the
+            # pool — except thin-description list jobs which may enrich later
+            only_thin_desc = all(
+                "description" in r for r in fr.reasons
+            )
+            if not only_thin_desc:
+                await db.update_job(
+                    row["id"],
+                    drafted_answers={"fit": {
+                        "decision": "SKIP",
+                        "disqualification_reason": "; ".join(fr.reasons)[:300],
+                    }},
+                )
+            continue
+        pool.append((_relevance(posting, profile), row, posting))
+
+    pool.sort(key=lambda x: x[0], reverse=True)
+    top = pool[:120]
+    if not top:
+        return
+    log.info("re-evaluating %d stored jobs (of %d fetched)", len(top), len(rows))
     n = 0
-    for row in candidates:
+    for _, row, posting in top:
         if not llm.providers or not await _llm_budget_ok(db):
             break
         # skip jobs already LLM-evaluated under the current schema
@@ -375,16 +418,6 @@ async def _reevaluate(
                 continue
         except Exception:
             pass
-        posting = JobPosting(
-            external_id=row.get("external_id") or "",
-            ats_provider=row.get("ats_provider") or "other",
-            company=row.get("company") or "",
-            title=row.get("title") or "",
-            location=row.get("location") or "",
-            url=row.get("url") or "",
-            apply_url=row.get("apply_url") or row.get("url") or "",
-            description_raw=row.get("description_raw") or "",
-        )
         try:
             ev = await llm.evaluate_job(
                 company=posting.company, title=posting.title,

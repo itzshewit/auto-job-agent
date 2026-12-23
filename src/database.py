@@ -174,7 +174,7 @@ class Database:
         pending-review and filtered-out rows that already have a match_score."""
         async with self.session() as conn:
             cur = await conn.execute(
-                "SELECT * FROM jobs WHERE status IN ('PENDING_APPROVAL','FILTERED_OUT') "
+                "SELECT * FROM jobs WHERE status IN ('PENDING_APPROVAL','FILTERED_OUT','MANUAL_ONLY') "
                 "AND match_score IS NOT NULL AND match_score >= 40 "
                 "ORDER BY match_score DESC LIMIT ?",
                 (limit,),

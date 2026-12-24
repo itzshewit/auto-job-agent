@@ -117,7 +117,13 @@ def unanswered_required_fields(fields: list, answers: dict[str, str], resume_pat
             if not resume_path or not Path(resume_path).is_file():
                 missing.append(field.label or field.field_id)
             continue
-        if not str(answers.get(field.field_id, "")).strip() and not field.current_value:
+        supplied = str(answers.get(field.field_id, "")).strip()
+        # A browser gives native selects/radios a value even when the candidate
+        # has made no choice (usually the first option). Treating that default
+        # as an answer could silently accept a legal attestation or other
+        # commitment, so these controls always require an explicit answer.
+        defaultable_control = field.field_type in {"select", "radio", "checkbox", "combobox"}
+        if not supplied and (defaultable_control or not field.current_value):
             missing.append(field.label or field.field_id)
     return missing
 from .handlers import AshbyHandler, GreenhouseHandler, LeverHandler

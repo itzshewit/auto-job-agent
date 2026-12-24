@@ -3,36 +3,36 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>auto-job-agent</title>
+<title>AutoJob Agent — Your job search command center</title>
 <style>
   :root {
-    --bg: #f4f6fb; --card: #ffffff; --ink: #1a2233; --muted: #6b7689;
-    --accent: #4f6ef7; --accent2: #22c55e; --warn: #f59e0b; --bad: #ef4444;
-    --line: #e6eaf2; --radius: 14px;
+    --bg: #f5f7fb; --card: #ffffff; --ink: #172033; --muted: #657189;
+    --accent: #3159d9; --accent-dark:#2144b6; --accent-soft:#eaf0ff; --accent2: #0a9d69; --warn: #b76d00; --bad: #c94040;
+    --line: #e4e9f2; --radius: 16px; --shadow: 0 10px 28px rgba(24,43,83,.07);
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--ink); }
+  body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); line-height:1.45; }
   .layout { display: flex; min-height: 100vh; }
-  aside { width: 230px; background: #10182b; color: #cdd6ea; padding: 26px 16px; flex-shrink: 0; }
-  aside .brand { font-size: 18px; font-weight: 700; color: #fff; padding: 0 12px 22px; letter-spacing: .3px; }
+  aside { width: 250px; background: #101a31; color: #cdd6ea; padding: 28px 16px; flex-shrink: 0; }
+  aside .brand { font-size: 18px; font-weight: 800; color: #fff; padding: 0 12px 26px; letter-spacing: -.3px; }
   aside .brand span { color: var(--accent); }
   nav a { display: block; padding: 11px 14px; border-radius: 10px; color: #aab6cf;
-          text-decoration: none; font-size: 14.5px; margin-bottom: 4px; cursor: pointer; }
+          text-decoration: none; font-size: 14px; font-weight:600; margin-bottom: 5px; cursor: pointer; transition:.18s ease; }
   nav a:hover { background: #1b2742; color: #fff; }
   nav a.active { background: var(--accent); color: #fff; }
   aside .foot { position: absolute; bottom: 20px; left: 16px; font-size: 12px; color: #5f6c8a; }
-  main { flex: 1; padding: 30px 34px; max-width: 1200px; }
-  h1 { font-size: 24px; margin-bottom: 4px; }
+  main { flex: 1; padding: 34px clamp(18px,4vw,52px); max-width: 1380px; }
+  h1 { font-size: 28px; letter-spacing:-.8px; margin-bottom: 4px; }
   .sub { color: var(--muted); font-size: 14px; margin-bottom: 24px; }
   .grid { display: grid; gap: 16px; }
   .cards { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); margin-bottom: 26px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
-  .card .num { font-size: 30px; font-weight: 800; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 19px; box-shadow:var(--shadow); }
+  .card .num { font-size: 30px; font-weight: 800; letter-spacing:-1px; }
   .card .lbl { font-size: 12.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; margin-top: 2px; }
   .card.green .num { color: var(--accent2); } .card.blue .num { color: var(--accent); }
   .card.amber .num { color: var(--warn); } .card.red .num { color: var(--bad); }
-  .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; margin-bottom: 20px; }
-  .panel h2 { font-size: 16px; margin-bottom: 14px; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 21px; margin-bottom: 20px; box-shadow:var(--shadow); }
+  .panel h2 { font-size: 15px; letter-spacing:-.15px; margin-bottom: 14px; }
   table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase;
        letter-spacing: .5px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
@@ -47,7 +47,8 @@
   .pill.INTERVIEW { background:#cffafe; color:#155e75; }
   .score { font-weight: 700; } .score.hi { color: var(--accent2); } .score.mid { color: var(--warn); } .score.lo { color: var(--bad); }
   button { background: var(--accent); color: #fff; border: none; border-radius: 9px; padding: 9px 16px;
-           font-size: 13.5px; font-weight: 600; cursor: pointer; }
+           font-size: 13.5px; font-weight: 700; cursor: pointer; transition:transform .16s,background .16s,box-shadow .16s; }
+  button:hover:not(:disabled) { background:var(--accent-dark); transform:translateY(-1px); box-shadow:0 6px 15px rgba(49,89,217,.2); }
   button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
   button.danger { background: var(--bad); } button.small { padding: 4px 10px; font-size: 12px; }
   button:disabled { opacity: .5; cursor: not-allowed; }
@@ -74,12 +75,12 @@
   .auth-card { width:min(430px,92vw); text-align:left; box-shadow:0 24px 70px rgba(10,15,30,.26); }
   .auth-card h2 { margin-bottom:8px; } .auth-card p { color:var(--muted); font-size:14px; line-height:1.5; margin-bottom:16px; }
   .auth-error { min-height:18px; margin-top:10px; color:var(--bad); font-size:13px; }
-  .sync { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); }
+  .sync { display:inline-flex; align-items:center; gap:7px; font-size:12px; color:var(--muted); }
   .sync::before { content:''; width:7px; height:7px; border-radius:50%; background:var(--accent2); }
   .shot { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); margin-top: 10px; }
   a { color: var(--accent); }
   .muted { color: var(--muted); font-size: 13px; }
-  .badge-live { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--accent2); font-weight:600;}
+  .badge-live { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--accent2); font-weight:700;}
   .badge-live::before { content:''; width:8px; height:8px; border-radius:50%; background:var(--accent2); animation:pulse 1.6s infinite; }
   @keyframes pulse { 50% { opacity:.35; } }
   .topbar { display:none; align-items:center; gap:12px; margin-bottom:16px; }
@@ -87,6 +88,23 @@
                padding:10px 15px; font-size:19px; cursor:pointer; line-height:1; }
   .scrim { position:fixed; inset:0; background:rgba(10,15,30,.45); z-index:55; display:none; }
   .scrim.show { display:block; }
+  .eyebrow { color:var(--accent); font-size:11px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; margin-bottom:6px; }
+  .dashboard-hero { display:flex; justify-content:space-between; align-items:flex-end; gap:18px; margin-bottom:25px; }
+  .agent-status { min-width:216px; background:#fff; border:1px solid var(--line); box-shadow:var(--shadow); border-radius:14px; padding:12px 14px; }
+  .agent-status strong { display:block; font-size:13px; margin-top:3px; }
+  .agent-status .muted { font-size:11.5px; }
+  .health-grid { display:grid; grid-template-columns:1.1fr 1fr 1fr; gap:12px; }
+  .health-item { border:1px solid var(--line); border-radius:12px; padding:13px; background:#fbfcff; }
+  .health-item b { display:block; font-size:13px; margin-bottom:2px; }
+  .health-item span { font-size:12px; color:var(--muted); }
+  .action-panel { border-color:#cfdbff; background:linear-gradient(120deg,#f8faff,#edf3ff); }
+  .action-list { display:grid; gap:10px; }
+  .action-item { display:flex; align-items:center; justify-content:space-between; gap:16px; border:1px solid #dfe7fa; background:#fff; border-radius:11px; padding:11px 12px; }
+  .action-item b { font-size:13px; display:block; }.action-item span {font-size:12px;color:var(--muted)}
+  .empty-state { padding:20px 6px; color:var(--muted); font-size:13px; }
+  .confirm-note { background:#fff7e5; border:1px solid #f3d79a; color:#765000; border-radius:10px; padding:10px 12px; font-size:13px; margin:12px 0; }
+  .stale { color:var(--warn); }.stale::before { background:var(--warn); }
+  @media (max-width: 720px) { .dashboard-hero{align-items:flex-start;flex-direction:column}.agent-status{width:100%}.health-grid{grid-template-columns:1fr}.cards{grid-template-columns:1fr 1fr}.action-item{align-items:flex-start;flex-direction:column} }
   @media (max-width: 820px) {
     aside { position: fixed; top:0; left:0; bottom:0; width:250px; z-index:60;
             transform: translateX(-105%); transition: transform .25s ease; }
@@ -121,9 +139,14 @@
     </div>
     <div class="scrim" id="scrim"></div>
     <div id="tab-dashboard" class="tabpane">
-      <h1>Dashboard</h1>
-      <div class="row" style="justify-content:space-between;margin-bottom:24px"><div class="sub" id="dashsub" style="margin:0"></div><div class="row"><span class="sync" id="synctext">Checking live state…</span><button class="ghost small" onclick="refreshDashboard()">↻ Refresh</button></div></div>
+      <div class="dashboard-hero">
+        <div><div class="eyebrow">Job search command center</div><h1>Stay ahead of every opportunity.</h1><div class="sub" id="dashsub" style="margin:4px 0 0"></div></div>
+        <div class="agent-status"><span class="badge-live" id="agentstate">Connecting to your agent</span><strong id="agentheadline">Checking current pipeline…</strong><span class="muted" id="agentdetail">Your dashboard refreshes while it is open.</span></div>
+      </div>
+      <div class="row" style="justify-content:flex-end;margin:-10px 0 24px"><span class="sync" id="synctext">Checking live state…</span><button class="ghost small" onclick="refreshDashboard()">↻ Refresh now</button></div>
       <div class="grid cards" id="statcards"></div>
+      <div class="panel action-panel"><h2>What needs your attention</h2><div id="nextactions" class="action-list"></div></div>
+      <div class="panel"><h2>System health</h2><div id="systemhealth" class="health-grid"></div></div>
       <div class="panel"><h2>Pipeline breakdown</h2><div id="pipelinecounts" class="row" style="gap:10px;flex-wrap:wrap"></div></div>
       <div class="panel"><h2>Apply queue — next up for submission</h2><div id="applyqueue"></div></div>
       <div class="panel"><h2>Top pending approvals</h2><div id="pendinglist"></div></div>
@@ -157,6 +180,7 @@
     <div id="tab-profile" class="tabpane hidden">
       <h1>My Profile</h1>
       <div class="sub">This is exactly what the agent uses to score jobs and fill forms. Changes apply to the next run.</div>
+      <div class="panel action-panel" style="margin-top:18px"><h2>Profile readiness</h2><div id="profileready" class="health-grid"></div></div>
       <div class="panel" id="profileform"></div>
       <div class="row"><button onclick="saveProfile()">Save profile</button><span class="muted" id="profilesave"></span></div>
       <div class="panel" style="margin-top:14px">
@@ -186,6 +210,11 @@
 </div>
 
 <div class="modal-bg" id="jobmodal"><div class="modal" id="jobmodalbody"></div></div>
+<div class="modal-bg" id="confirmmodal"><div class="modal auth-card" style="max-width:460px">
+  <div class="eyebrow">Confirmation required</div><h2 id="confirmtitle">Continue?</h2>
+  <p id="confirmtext">Please confirm this action.</p><div class="confirm-note" id="confirmnote"></div>
+  <div class="row" style="margin-top:18px;justify-content:flex-end"><button class="ghost" onclick="closeConfirm(false)">Cancel</button><button id="confirmok" onclick="closeConfirm(true)">Continue</button></div>
+</div></div>
 <div class="modal-bg" id="authmodal"><div class="modal auth-card">
   <h2>Open your private dashboard</h2>
   <p>Enter the dashboard access token configured as <code>WEB_TOKEN</code>. It stays only in this browser, and protects your profile, application history, and agent controls.</p>
@@ -200,8 +229,15 @@
 const $ = s => document.querySelector(s);
 let PROFILE = null, OVERVIEW = null;
 let LAST_SYNC = null;
+let CONFIRM_RESOLVE = null;
 
 function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),2600); }
+function confirmAction({title,text,note,confirmLabel='Continue'}){
+  $('#confirmtitle').textContent=title; $('#confirmtext').textContent=text; $('#confirmnote').textContent=note||'';
+  $('#confirmnote').classList.toggle('hidden',!note); $('#confirmok').textContent=confirmLabel; $('#confirmmodal').classList.add('open');
+  return new Promise(resolve=>CONFIRM_RESOLVE=resolve);
+}
+function closeConfirm(approved){ $('#confirmmodal').classList.remove('open'); const resolve=CONFIRM_RESOLVE; CONFIRM_RESOLVE=null; if(resolve) resolve(approved); }
 
 async function api(path, opts={}){
   const token = localStorage.getItem('aja_token') || '';
@@ -229,26 +265,46 @@ async function refreshDashboard(){
 function closeNav(){ document.querySelector('aside').classList.remove('open'); $('#scrim').classList.remove('show'); }
 $('#navtoggle').onclick=()=>{ document.querySelector('aside').classList.add('open'); $('#scrim').classList.add('show'); };
 $('#scrim').onclick=closeNav;
-document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>{
+function showTab(tab){
   closeNav();
-  document.querySelectorAll('nav a').forEach(x=>x.classList.remove('active'));
-  a.classList.add('active');
+  const a=document.querySelector(`nav a[data-tab="${tab}"]`);
+  document.querySelectorAll('nav a').forEach(x=>x.classList.toggle('active',x===a));
   document.querySelectorAll('.tabpane').forEach(p=>p.classList.add('hidden'));
-  $('#tab-'+a.dataset.tab).classList.remove('hidden');
-  const fn=({dashboard:loadDashboard,jobs:loadJobs,applied:loadApplied,offers:loadOffers,profile:loadProfileTab,activity:loadActivity})[a.dataset.tab];
+  $('#tab-'+tab).classList.remove('hidden');
+  const fn=({dashboard:loadDashboard,jobs:loadJobs,applied:loadApplied,offers:loadOffers,profile:loadProfileTab,activity:loadActivity})[tab];
   Promise.resolve(fn()).catch(e=>toast('Load failed: '+e.message));
-});
+}
+document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>showTab(a.dataset.tab));
+function reviewPending(){ $('#fstatus').value='PENDING_APPROVAL'; showTab('jobs'); }
 
 // ---------- dashboard ----------
 async function loadDashboard(){
   OVERVIEW = await api('/api/overview');
   const o=OVERVIEW;
-  $('#dashsub').textContent = `Last harvest: ${o.last_harvest ? new Date(o.last_harvest).toLocaleString() : 'never'} · Mode: ${o.dry_run?'DRY-RUN':'LIVE'} · LLM: ${o.llm_enabled?'enabled':'heuristic fallback'}`;
+  const harvestedAt=o.last_harvest ? new Date(o.last_harvest) : null;
+  const ageMinutes=harvestedAt ? Math.max(0,Math.round((Date.now()-harvestedAt.getTime())/60000)) : null;
+  const ageLabel=ageMinutes===null?'no completed harvest yet':ageMinutes<2?'just now':ageMinutes<60?`${ageMinutes} min ago`:`${Math.floor(ageMinutes/60)}h ${ageMinutes%60}m ago`;
+  const isStale=ageMinutes!==null && ageMinutes>240;
+  $('#dashsub').textContent = `Last harvest ${ageLabel} · ${o.dry_run?'Safe dry-run':'Live application mode'} · ${o.llm_enabled?'AI scoring active':'Rules-based scoring active'}`;
+  $('#agentstate').classList.toggle('stale',isStale);
+  $('#agentstate').textContent=o.paused?'Submissions paused':isStale?'Harvest may be delayed':'Agent is monitoring';
+  $('#agentheadline').textContent=o.paused?'Discovery continues; submissions are on hold':(o.pending_approvals||0)?`${o.pending_approvals} ${o.pending_approvals===1?'opportunity needs':'opportunities need'} attention`:'Pipeline is clear';
+  $('#agentdetail').textContent=o.paused?'Resume any time from Agent Activity.':isStale?'Run a fresh harvest to update the pipeline.':`Last harvest ${ageLabel}.`;
   $('#statcards').innerHTML = `
     <div class="card blue"><div class="num">${o.scraped_today ?? 0}</div><div class="lbl">Scraped today</div></div>
     <div class="card amber"><div class="num">${o.pending_approvals ?? 0}</div><div class="lbl">Pending approval</div></div>
     <div class="card green"><div class="num">${o.applied_today ?? 0}/${o.max_applications_per_day ?? '–'}</div><div class="lbl">Applied today</div></div>
     <div class="card"><div class="num">${o.paused?'⏸':'▶️'}</div><div class="lbl">${o.paused?'Paused':'Running'}</div></div>`;
+  const next=[];
+  if(o.paused) next.push(`<div class="action-item"><div><b>Application submissions are paused</b><span>Discovery can continue, but nothing new will be submitted.</span></div><button class="small" onclick="showTab('activity')">Review controls</button></div>`);
+  if(o.pending_approvals) next.push(`<div class="action-item"><div><b>${o.pending_approvals} match${o.pending_approvals===1?'':'es'} ready for your review</b><span>Review the score, eligibility evidence and drafted answers before applying.</span></div><button class="small" onclick="reviewPending()">Review matches</button></div>`);
+  if(isStale) next.push(`<div class="action-item"><div><b>Your job data may be out of date</b><span>The last harvest was ${ageLabel}; refresh the search to surface new listings.</span></div><button class="small" onclick="showTab('activity')">Run harvest</button></div>`);
+  if(!next.length) next.push(`<div class="action-item"><div><b>Nothing urgent right now</b><span>Strong matches will appear here as the agent finds them. Keep your profile current to improve ranking.</span></div><button class="small ghost" onclick="showTab('profile')">Improve profile</button></div>`);
+  $('#nextactions').innerHTML=next.join('');
+  $('#systemhealth').innerHTML=`
+    <div class="health-item"><b>${o.paused?'Paused':'Operational'}</b><span>Submission service · ${o.paused?'manual resume required':'ready to process eligible matches'}</span></div>
+    <div class="health-item"><b>${o.llm_enabled?'AI scoring enabled':'Rules-based scoring'}</b><span>${o.llm_enabled?'Match explanations and drafts are available.':'The agent is using deterministic eligibility rules.'}</span></div>
+    <div class="health-item"><b>${o.dry_run?'Dry-run protection on':'Live mode enabled'}</b><span>${o.dry_run?'Forms are prepared but never submitted.':'Daily application limit is enforced.'}</span></div>`;
   // pipeline breakdown chips
   const sc = o.status_counts || {};
   const order = ['AUTO_QUEUED','APPLIED','PENDING_APPROVAL','MANUAL_ONLY','DISCOVERED','FAILED','SKIPPED','OFFER','INTERVIEW','FILTERED_OUT'];
@@ -328,6 +384,8 @@ async function setStatus(id,status){
   if(act==='applied') loadApplied(); else if(act==='offers') loadOffers(); else if(act==='jobs') loadJobs();
 }
 async function enqueueApply(id){
+  const approved=await confirmAction({title:'Queue this application?',text:'The agent will prepare and submit this application when it reaches the front of the queue.',note:'Only continue if you have reviewed the match, eligibility and drafted answers. Submission can represent you to an employer.',confirmLabel:'Queue application'});
+  if(!approved) return;
   await api(`/api/jobs/${id}/apply`,{method:'POST'});
   toast('Queued for auto-apply ⚡ — pipeline will pick it up shortly');
   $('#jobmodal').classList.remove('open'); loadDashboard();
@@ -399,6 +457,15 @@ const PROFILE_FIELDS = [
 ];
 async function loadProfileTab(){
   PROFILE = await api('/api/profile');
+  const p=PROFILE, personal=p.personal||{}, pref=p.preferences||{};
+  const contact=[personal.full_name||`${personal.first_name||''} ${personal.last_name||''}`.trim(),personal.email,personal.city].filter(Boolean).length;
+  const urls=[personal.linkedin_url,personal.github_url,personal.portfolio_url].filter(Boolean).length;
+  const readiness=[
+    [`${contact}/3 core details`,contact===3?'Identity and location are ready for matching.':'Add name, email and city for complete applications.'],
+    [`${(pref.skills||[]).length} skills listed`,(pref.skills||[]).length>=5?'Good signal for role matching.':'Add your strongest tools and technologies for better matching.'],
+    [`${urls}/3 professional links`,urls>=1?'Recruiters can verify your work.':'Add LinkedIn, GitHub or a portfolio to strengthen applications.']
+  ];
+  $('#profileready').innerHTML=readiness.map(([title,detail])=>`<div class="health-item"><b>${esc(title)}</b><span>${esc(detail)}</span></div>`).join('');
   let html = '<h2>Personal & education</h2><div style="display:grid;grid-template-columns:1fr 1fr;gap:0 18px">';
   for(const [sec,k,label] of PROFILE_FIELDS){
     const v = (PROFILE[sec]&&PROFILE[sec][k])??'';
@@ -483,6 +550,8 @@ async function togglePause(){
   toast(paused?'Agent resumed':'Agent paused'); loadActivity();
 }
 async function triggerHarvest(){
+  const approved=await confirmAction({title:'Start a fresh harvest?',text:'The agent will search configured sources and refresh your job pipeline.',note:'This may take a few minutes. It does not submit applications by itself.',confirmLabel:'Run harvest'});
+  if(!approved) return;
   const r = await api('/api/harvest',{method:'POST'});
   toast(r.message||'Harvest triggered'); setTimeout(loadActivity,1500);
 }

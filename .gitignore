@@ -13,3 +13,5 @@ state/
 deploy/oracle_key*
 *.pem
 cloudflared.exe
+
+.vercel/

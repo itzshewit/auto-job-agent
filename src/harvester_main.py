@@ -371,17 +371,26 @@ async def _route_evaluation(
     )
     stats["scored"] += 1
 
+    # is_eligible_globally defaults False — recover when the model omitted it
+    # but still returned a concrete eligible location verdict
+    location_verdict = getattr(ev, "location_verdict", "") or ""
+    eligible = ev.is_eligible_globally or location_verdict in (
+        "GLOBAL_REMOTE", "EMEA_COMPATIBLE", "VISA_SPONSORED")
+
     # ghost/spam or LLM-rejected -> out, regardless of score
-    if (not ev.is_eligible_globally or ev.score < apply_min
+    if (not eligible or ev.score < apply_min
             or not getattr(ev, "is_genuine_active_role", True)
-            or getattr(ev, "decision", "AUTO_APPLY") == "SKIP"
-            or getattr(ev, "location_verdict", "") == "REJECT_GEO_LOCKED"
+            or getattr(ev, "decision", "SKIP") == "SKIP"
+            # verdict fields only exist on real LLM evals — heuristic
+            # JobEvaluations carry the REJECT_GEO_LOCKED model default
+            or (used_llm and location_verdict == "REJECT_GEO_LOCKED")
             or getattr(ev, "graduation_date_compatible", True) is False):
         await db.set_status(job_id, "FILTERED_OUT", ev.reasoning)
         return
 
     supported = _auto_apply_supported(posting)
-    if supported and used_llm:
+    decision = getattr(ev, "decision", "") or ""
+    if supported and used_llm and decision == "AUTO_APPLY":
         # full auto-apply: worker fills & submits without human approval
         await db.set_status(job_id, "AUTO_QUEUED")
         stats["auto_queued"] += 1

@@ -39,6 +39,12 @@ CREATE TABLE IF NOT EXISTS jobs (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     posted_at TEXT
+    ,discovered_at TEXT
+    ,applied_at TEXT
+    ,confirmation_reference TEXT
+    ,follow_up_date TEXT
+    ,recruiter_contact TEXT
+    ,next_action TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
@@ -62,6 +68,9 @@ CREATE TABLE IF NOT EXISTS system_state (
 
 JOB_STATUSES = {
     "DISCOVERED",
+    "VERIFIED",
+    "SHORTLISTED",
+    "APPLICATION_PREPARED",
     "FILTERED_OUT",
     "PENDING_APPROVAL",
     "AUTO_QUEUED",
@@ -69,6 +78,12 @@ JOB_STATUSES = {
     "FAILED",
     "SKIPPED",
     "MANUAL_ONLY",
+    "CONFIRMATION_RECEIVED",
+    "FOLLOW_UP_REQUIRED",
+    "ASSESSMENT",
+    "INTERVIEW",
+    "REJECTED",
+    "OFFER",
 }
 
 
@@ -97,11 +112,17 @@ class Database:
     async def init(self) -> None:
         async with self.session() as conn:
             await conn.executescript(SCHEMA)
-            # lightweight migration for DBs created before posted_at existed
-            try:
-                await conn.execute("ALTER TABLE jobs ADD COLUMN posted_at TEXT")
-            except Exception:
-                pass
+            # Lightweight, additive migrations for installations created by
+            # earlier releases. SQLite has no ADD COLUMN IF NOT EXISTS.
+            for col in (
+                "posted_at TEXT", "discovered_at TEXT", "applied_at TEXT",
+                "confirmation_reference TEXT", "follow_up_date TEXT",
+                "recruiter_contact TEXT", "next_action TEXT",
+            ):
+                try:
+                    await conn.execute(f"ALTER TABLE jobs ADD COLUMN {col}")
+                except Exception:
+                    pass
             await conn.commit()
 
     # ---------- jobs ----------
@@ -112,8 +133,8 @@ class Database:
             cur = await conn.execute(
                 """INSERT OR IGNORE INTO jobs
                    (external_id, ats_provider, company, title, location, url,
-                    apply_url, description_raw, status, posted_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                    apply_url, description_raw, status, posted_at, discovered_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     job.get("external_id"),
                     job.get("ats_provider"),
@@ -125,6 +146,7 @@ class Database:
                     job.get("description_raw"),
                     job.get("status", "DISCOVERED"),
                     job.get("posted_at") or None,
+                    datetime.now(timezone.utc).isoformat(),
                 ),
             )
             await conn.commit()
@@ -311,3 +333,14 @@ class Database:
         count = await self.applied_today_count() + 1
         await self.set_state("daily_applied_count", str(count))
         return count
+
+    async def record_submission(
+        self, job_id: int, *, confirmation_reference: str = "",
+        follow_up_date: str = "", next_action: str = "Monitor for confirmation or recruiter response",
+    ) -> None:
+        """Persist the application lifecycle facts only after a verified submit."""
+        await self.update_job(
+            job_id, applied_at=datetime.now(timezone.utc).isoformat(),
+            confirmation_reference=confirmation_reference or None,
+            follow_up_date=follow_up_date or None, next_action=next_action,
+        )

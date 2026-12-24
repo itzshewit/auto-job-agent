@@ -11,16 +11,43 @@ Autonomous 24/7 job search & auto-apply agent. Runs on a headless Ubuntu VM
   your admin ID. Receives job cards with screenshots and inline buttons, and runs
   the Playwright apply engine.
 
+### Discovery coverage
+
+The harvester queries multiple independent, legitimate sources on every cycle:
+official Greenhouse, Lever, Ashby, SmartRecruiters, Recruitee, Personio and
+Workable career boards; Remotive, We Work Remotely, Himalayas, Jobicy, Working
+Nomads and Remote OK feeds; and curated SimplifyJobs internship/new-grad lists.
+Discovery queries locate additional public ATS boards. Board/feed results are
+leads—not proof of eligibility—and are deduplicated, enriched where possible,
+fraud-screened, geo-screened, and scored before they can reach an application
+queue. Auto-apply is limited to direct Greenhouse, Lever, and Ashby application
+URLs, which keeps submissions on an employer's official ATS channel.
+
 ## Tiered autonomy
 
 | Score | Portal | Behaviour |
 |-------|--------|-----------|
-| ≥ 90 | Greenhouse / Lever / Ashby | Auto-filled & submitted via headless Chromium; Telegram receipt + screenshot |
-| 75–89 or essay questions | Supported ATS | Pre-filled to submit screen → Telegram approval (`✅ Submit`, `🔄 Redraft`, `❌ Skip`) |
+| Tier 1, ≥ configured auto-submit threshold (default 90), confirmed Ethiopia/global eligibility | Greenhouse / Lever / Ashby | Auto-filled & submitted via headless Chromium; Telegram receipt + screenshot |
+| Tier 2, or any unresolved factual/legal question | Supported ATS | Pre-filled only when safe; Telegram/dashboard approval or manual review |
 | Any | Workday / Taleo / iCIMS / unknown | Scored + summarized → Telegram with apply link & drafted answers |
 
-Hard blockers (seniority, geo-locks, clearance, no-sponsorship non-remote) are
+Hard blockers (seniority, geo-locks, clearance, existing-work-authorization
+requirements, fraud signals) are
 rejected by a deterministic regex filter *before* any LLM call.
+
+### Eligibility and evidence policy
+
+Every evaluated job retains a transparent 100-point breakdown: technical fit
+(25), experience (20), geographical eligibility (20), education (10), income
+potential (10), interview probability (10), and career development (5). The
+agent labels geography as `CONFIRMED`, `LIKELY`, `UNCLEAR`, or `INELIGIBLE` and
+stores a tier plus an immediate-income or long-term pipeline. A score cannot
+override a hard restriction. Remote roles are not presumed available in
+Ethiopia; onsite roles require explicit visa sponsorship **and** relocation.
+
+The application engine refuses to guess at unanswered required questions,
+legal declarations, salary commitments, or arbitrary dropdown choices. Those
+applications are captured with a screenshot and moved to `MANUAL_ONLY`.
 
 ## Quick start (Ubuntu 22.04/24.04)
 

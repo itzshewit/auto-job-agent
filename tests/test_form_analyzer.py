@@ -11,6 +11,7 @@ pytest.importorskip("playwright")
 from playwright.async_api import async_playwright
 
 from applier.form_analyzer import extract_form_fields
+from applier.engine import unanswered_required_fields
 from applier.handlers._common import fill_field
 
 MOCK_HTML = """
@@ -84,3 +85,16 @@ async def test_radio_group(page):
     ok = await fill_field(page, grp, "yes")
     assert ok
     assert await page.locator("input[name='auth'][value='yes']").is_checked()
+
+
+@pytest.mark.asyncio
+async def test_unknown_required_question_needs_manual_review(page):
+    await page.set_content(MOCK_HTML.replace(
+        "</form>",
+        '<label for="attest">I agree to the contractual terms</label><select id="attest" required><option>Yes</option><option>No</option></select></form>',
+    ))
+    fields = await extract_form_fields(page)
+    missing = unanswered_required_fields(
+        fields, {"first_name": "Amina", "email": "amina@example.com", "country": "Ethiopia"}, ""
+    )
+    assert any("contractual" in item.lower() for item in missing)

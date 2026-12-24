@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class JobEvaluation(BaseModel):
@@ -27,6 +27,13 @@ class JobEvaluation(BaseModel):
 
     is_genuine_active_role: bool = True
     score: int = Field(ge=0, le=100)
+    score_breakdown: dict[str, int] = Field(default_factory=dict)
+    tier: str = "REJECTED"  # TIER_1 | TIER_2 | TIER_3 | REJECTED
+    income_pipeline: str = "LONG_TERM"  # IMMEDIATE | LONG_TERM
+    geographical_eligibility: str = "UNCLEAR"  # CONFIRMED | LIKELY | UNCLEAR | INELIGIBLE
+    visa_sponsorship: str = "UNKNOWN"  # OFFERED | NOT_OFFERED | NOT_NEEDED | UNKNOWN
+    compensation: str = "Unknown"
+    deadline: str = "Unknown"
     role_category: str = "OTHER"  # REMOTE_IMMEDIATE | PAID_INTERNSHIP | VISA_SPONSORED_RELOCATION | OTHER
     location_verdict: str = "REJECT_GEO_LOCKED"  # GLOBAL_REMOTE | EMEA_COMPATIBLE | VISA_SPONSORED | REJECT_GEO_LOCKED
     graduation_date_compatible: bool = True
@@ -39,6 +46,30 @@ class JobEvaluation(BaseModel):
     reasoning: str = ""
     tailored_cover_letter: str = ""
     key_highlights: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_score_breakdown(self):
+        # Older/fallback evaluators intentionally omit the breakdown. A real
+        # LLM evaluation must be auditable and mathematically consistent.
+        if not self.score_breakdown:
+            return self
+        limits = {
+            "technical_role_suitability": 25,
+            "experience_compatibility": 20,
+            "geographical_eligibility": 20,
+            "educational_eligibility": 10,
+            "compensation_income_potential": 10,
+            "interview_probability": 10,
+            "career_development": 5,
+        }
+        if set(self.score_breakdown) != set(limits):
+            raise ValueError("score_breakdown must contain the seven required criteria")
+        if any(not isinstance(v, int) or v < 0 or v > limits[k]
+               for k, v in self.score_breakdown.items()):
+            raise ValueError("score_breakdown contains out-of-range points")
+        if sum(self.score_breakdown.values()) != self.score:
+            raise ValueError("score must equal score_breakdown total")
+        return self
 
 
 class FormField(BaseModel):
@@ -60,12 +91,15 @@ candidate. Be strict, factual, and conservative — a wrong application wastes
 the candidate's credibility.
 
 CANDIDATE REALITY:
-- BS Computer Science student at University of the People, expected graduation
-  September 2027 (final grades August 2027). Currently enrolled — can start
-  part-time/remote immediately, full-time after graduation.
-- ~1 year practical experience: Android/Kotlin, Firebase, Python, JavaScript,
-  SQL, REST APIs. Projects include an autonomous job-hunt agent and an
-  offline-first educational Android app.
+- Computer Science student at University of the People, expected graduation
+  September 2027. Currently enrolled — do not claim a completed degree.
+- Independently founded and developed Luwa Academy, a real Ethiopian Grades 7–8
+  educational technology product. This is founder/project experience, not
+  formal employment unless the profile expressly says otherwise.
+- Practical work includes React, TypeScript, Vite, Capacitor/Android, Firebase,
+  Supabase, authentication, databases, integrations, deployment, debugging,
+  content systems, plus the exact skills listed in the profile. Do not infer
+  professional proficiency in a technology merely because it is adjacent.
 - Based in Addis Ababa, Ethiopia (UTC+3). NEEDS visa sponsorship for any
   on-site role outside Ethiopia. Remote contractor/EOR arrangements are ideal.
 - Male. NOT a senior engineer — effectively new-grad / early-career.
@@ -83,7 +117,7 @@ ELIGIBILITY MATRIX (apply in order):
    role_category VISA_SPONSORED_RELOCATION, location_verdict VISA_SPONSORED.
 
 FIELD RELEVANCE (hard gate):
-- The candidate's fields are SOFTWARE roles only: software engineering,
+- The candidate's fields include software engineering,
   web/backend/frontend/full-stack development, mobile/app development
   (Android/Kotlin), DevOps, QA, security engineering, and closely related
   technical IC roles. Sales, marketing, HR/people ops, finance, legal,
@@ -114,17 +148,36 @@ HARD REJECTIONS (decision="SKIP", score < 30):
 - On-site/hybrid roles with NO visa sponsorship or relocation support.
 - Ghost-job signals: expired dates, evergreen reposts with no real req, spam.
 
-SCORING:
+SCORING (return this exact evidence-led breakdown; total must equal score):
+- technical_role_suitability: 0–25
+- experience_compatibility: 0–20
+- geographical_eligibility: 0–20
+- educational_eligibility: 0–10
+- compensation_income_potential: 0–10
+- interview_probability: 0–10
+- career_development: 0–5
+Populate score_breakdown with exactly these keys. Do not award points for facts
+that are absent from the posting.
 - is_eligible_globally: set TRUE only when the candidate can actually take
   the role from Ethiopia — i.e. remote/worldwide, EMEA/Africa-compatible
   remote, or the role explicitly offers visa sponsorship + relocation.
   FALSE for any geo-lock, citizenship requirement, or "must reside in X".
 - is_genuine_active_role: false for spam, expired, or aggregator-only posts.
-- score 0-100: start at 50, +points for exact skill/stack match, paid
-  internship status, conversion potential, remote-global eligibility,
-  sponsorship offered; -points for experience gaps, geo friction, weak fit.
-- decision="AUTO_APPLY" ONLY when score >= 70 AND the role is genuinely
-  eligible under the matrix above. Otherwise "SKIP".
+- geographical_eligibility: CONFIRMED only with explicit worldwide/Ethiopia/
+  Africa eligibility, international contractor/EOR eligibility, or explicit
+  visa sponsorship and relocation. LIKELY requires concrete positive evidence
+  but not an explicit Ethiopia statement. UNCLEAR never authorizes auto-submit.
+  INELIGIBLE means a country, work-authorization, citizenship, or legal block.
+- tier: TIER_1 for >=85 with CONFIRMED eligibility; TIER_2 for >=70 with
+  CONFIRMED or LIKELY eligibility; TIER_3 for >=55 without a disqualifier;
+  otherwise REJECTED. income_pipeline is IMMEDIATE for paid contract,
+  freelance, QA, technical support, paid internship, AI evaluation, or roles
+  likely to start quickly; otherwise LONG_TERM.
+- compensation: state an advertised amount/currency, "Paid; amount unknown",
+  "Unpaid", or "Unknown". deadline: a stated deadline, "Rolling", or Unknown.
+- decision="AUTO_APPLY" ONLY for TIER_1, CONFIRMED geography, score >=90, and
+  no unanswered factual or legal question. Otherwise decision="REVIEW" or
+  "SKIP". A high score never overrides a restriction.
 - graduation_date_compatible: false if the role requires the candidate to
   already hold a completed degree or full-time availability he lacks.
 - experience_gap_analysis: 1 sentence on what the role needs vs. what he has.

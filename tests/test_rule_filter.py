@@ -74,12 +74,32 @@ def test_existing_visa_required_blocked():
     assert not res.passed
 
 
-def test_no_sponsorship_blocked():
+def test_global_remote_no_sponsorship_is_not_a_visa_blocker():
     rf = RuleFilter()
     res = rf.evaluate(make_job(description_raw=(
         "Remote worldwide. We are unable to provide visa sponsorship for this role. " * 10
     )))
-    assert not res.passed
+    assert res.passed, res.reasons
+
+
+def test_global_remote_does_not_need_visa_sponsorship():
+    rf = RuleFilter()
+    res = rf.evaluate(make_job(description_raw=(
+        "Remote worldwide contractor role. No visa sponsorship is available because no relocation is required. " * 8
+    )))
+    assert res.passed, res.reasons
+
+
+def test_onsite_visa_relocation_is_allowed_for_review():
+    rf = RuleFilter()
+    res = rf.evaluate(make_job(
+        location="Berlin, Germany",
+        description_raw=(
+            "Junior software engineering role in Berlin. We offer visa sponsorship and relocation assistance "
+            "for eligible international candidates. Python, TypeScript, databases, testing and APIs. " * 5
+        ),
+    ))
+    assert res.passed, res.reasons
 
 
 def test_security_clearance_blocked():

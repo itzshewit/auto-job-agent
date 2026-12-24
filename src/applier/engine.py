@@ -98,7 +98,28 @@ def _match_option(options: list[str], label: str, p) -> str:
         for o, l in zip(options, low):
             if p.personal.country.lower() in l:
                 return o
-    return options[0] if options else ""
+    # An arbitrary first option can be a legal declaration. Leave unknown
+    # choices unanswered so the application is routed for human review.
+    return ""
+
+
+def unanswered_required_fields(fields: list, answers: dict[str, str], resume_path: str) -> list[str]:
+    """Return required fields that cannot safely be answered from the profile.
+
+    This is intentionally conservative: an automation must never guess at a
+    legal attestation, salary commitment, or bespoke factual question.
+    """
+    missing: list[str] = []
+    for field in fields:
+        if not field.required:
+            continue
+        if field.field_type == "file":
+            if not resume_path or not Path(resume_path).is_file():
+                missing.append(field.label or field.field_id)
+            continue
+        if not str(answers.get(field.field_id, "")).strip() and not field.current_value:
+            missing.append(field.label or field.field_id)
+    return missing
 from .handlers import AshbyHandler, GreenhouseHandler, LeverHandler
 from .handlers._common import human_delay
 
@@ -209,6 +230,22 @@ class ApplyEngine:
             if answers is None:
                 answers = await self.draft_answers(job, fields_to_llm_schema(fields), research)
 
+            unresolved = unanswered_required_fields(
+                fields, answers, resume_path or self.resume_path
+            )
+            if unresolved:
+                shot = screenshot_path or (
+                    self.settings.screenshots_path / "manual_review"
+                    / f"{job.external_id or 'job'}.png"
+                )
+                shot.parent.mkdir(parents=True, exist_ok=True)
+                await page.screenshot(path=str(shot), full_page=True)
+                return ApplyResult(
+                    success=False, status="MANUAL_ONLY", screenshot_path=str(shot),
+                    answers=answers,
+                    error="Required information needs candidate confirmation: " + "; ".join(unresolved[:5]),
+                )
+
             # research-informed cover letter (only when LLM available & not supplied)
             if get_llm_client().providers and not answers.get("tailored_cover_letter"):
                 try:
@@ -272,6 +309,16 @@ class ApplyEngine:
                         )
                 except Exception:
                     pass
+                if not await self._submission_confirmed(page):
+                    # Clicking a button is not evidence that an employer
+                    # received the application. Do not retry (which could
+                    # duplicate an application); retain the screenshot and
+                    # ask for a one-time human confirmation instead.
+                    return ApplyResult(
+                        success=False, status="MANUAL_ONLY",
+                        screenshot_path=str(shot), answers=answers,
+                        error="Submit was clicked but no success confirmation could be verified",
+                    )
                 return ApplyResult(
                     success=True, status="APPLIED",
                     screenshot_path=str(shot), answers=answers,
@@ -352,3 +399,22 @@ class ApplyEngine:
             except Exception:
                 continue
         return False
+
+    @staticmethod
+    async def _submission_confirmed(page) -> bool:
+        """Look for an affirmative post-submit receipt, never infer success."""
+        try:
+            text = await page.locator("body").inner_text(timeout=5000)
+            if re.search(
+                r"\b(application|application\s+has\s+been|form)\s+"
+                r"(was\s+)?(submitted|received|complete)|"
+                r"\bthank\s+you\s+for\s+(applying|your\s+application)|"
+                r"\bwe\s+have\s+received\s+your\s+application",
+                text,
+                re.I,
+            ):
+                return True
+            # Some ATS forms replace the page URL with a confirmation route.
+            return bool(re.search(r"(confirmation|thank[-_]?you|application[-_]?complete)", page.url, re.I))
+        except Exception:
+            return False

@@ -71,6 +71,11 @@
   .toast { position: fixed; bottom: 24px; right: 24px; background: #10182b; color: #fff; padding: 12px 18px;
            border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .3s; z-index: 99; }
   .toast.show { opacity: 1; }
+  .auth-card { width:min(430px,92vw); text-align:left; box-shadow:0 24px 70px rgba(10,15,30,.26); }
+  .auth-card h2 { margin-bottom:8px; } .auth-card p { color:var(--muted); font-size:14px; line-height:1.5; margin-bottom:16px; }
+  .auth-error { min-height:18px; margin-top:10px; color:var(--bad); font-size:13px; }
+  .sync { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); }
+  .sync::before { content:''; width:7px; height:7px; border-radius:50%; background:var(--accent2); }
   .shot { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); margin-top: 10px; }
   a { color: var(--accent); }
   .muted { color: var(--muted); font-size: 13px; }
@@ -117,7 +122,7 @@
     <div class="scrim" id="scrim"></div>
     <div id="tab-dashboard" class="tabpane">
       <h1>Dashboard</h1>
-      <div class="sub" id="dashsub"></div>
+      <div class="row" style="justify-content:space-between;margin-bottom:24px"><div class="sub" id="dashsub" style="margin:0"></div><div class="row"><span class="sync" id="synctext">Checking live state…</span><button class="ghost small" onclick="refreshDashboard()">↻ Refresh</button></div></div>
       <div class="grid cards" id="statcards"></div>
       <div class="panel"><h2>Pipeline breakdown</h2><div id="pipelinecounts" class="row" style="gap:10px;flex-wrap:wrap"></div></div>
       <div class="panel"><h2>Apply queue — next up for submission</h2><div id="applyqueue"></div></div>
@@ -181,11 +186,20 @@
 </div>
 
 <div class="modal-bg" id="jobmodal"><div class="modal" id="jobmodalbody"></div></div>
+<div class="modal-bg" id="authmodal"><div class="modal auth-card">
+  <h2>Open your private dashboard</h2>
+  <p>Enter the dashboard access token configured as <code>WEB_TOKEN</code>. It stays only in this browser, and protects your profile, application history, and agent controls.</p>
+  <label for="authtoken">Dashboard access token</label>
+  <input id="authtoken" type="password" autocomplete="current-password" placeholder="Enter WEB_TOKEN">
+  <div class="row" style="margin-top:16px"><button onclick="saveAuthToken()">Unlock dashboard</button></div>
+  <div class="auth-error" id="autherror"></div>
+</div></div>
 <div class="toast" id="toast"></div>
 
 <script>
 const $ = s => document.querySelector(s);
 let PROFILE = null, OVERVIEW = null;
+let LAST_SYNC = null;
 
 function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),2600); }
 
@@ -193,9 +207,22 @@ async function api(path, opts={}){
   const token = localStorage.getItem('aja_token') || '';
   opts.headers = {...(opts.headers||{}), 'X-Auth-Token': token, 'Content-Type':'application/json'};
   const r = await fetch(path, opts);
-  if(r.status===401){ const t=prompt('Dashboard token (WEB_TOKEN):'); if(t){localStorage.setItem('aja_token',t); return api(path,opts);} throw new Error('unauthorized'); }
+  if(r.status===401){ showAuthModal(); throw new Error('Dashboard is locked'); }
   if(!r.ok) throw new Error(await r.text());
   return r.json();
+}
+function showAuthModal(message=''){ $('#autherror').textContent=message; $('#authmodal').classList.add('open'); setTimeout(()=>$('#authtoken').focus(),30); }
+async function saveAuthToken(){
+  const token=($('#authtoken').value||'').trim();
+  if(!token){ showAuthModal('Enter your dashboard token to continue.'); return; }
+  localStorage.setItem('aja_token',token); $('#autherror').textContent='Checking token…';
+  try { await api('/api/overview'); $('#authmodal').classList.remove('open'); $('#authtoken').value=''; await refreshDashboard(); }
+  catch(e){ localStorage.removeItem('aja_token'); showAuthModal('That token was not accepted. Try again.'); }
+}
+$('#authtoken').addEventListener('keydown',e=>{ if(e.key==='Enter') saveAuthToken(); });
+async function refreshDashboard(){
+  try { await loadDashboard(); LAST_SYNC=new Date(); $('#synctext').textContent='Live state refreshed '+LAST_SYNC.toLocaleTimeString(); }
+  catch(e){ if(!$('#authmodal').classList.contains('open')) toast('Refresh failed: '+e.message); }
 }
 
 // ---------- tabs ----------
@@ -236,7 +263,7 @@ async function loadDashboard(){
       <td><b>${esc(j.company)}</b></td><td>${esc(j.title)}</td>
       <td class="muted">${esc(j.location||'Remote')}</td><td>${esc(j.ats_provider)}</td>
       <td><button class="small ghost" onclick="openJob(${j.id})">Detail</button></td></tr>`).join('') + '</table>'
-    : '<p class="muted">Queue is empty — the agent queues jobs automatically after AI scoring (threshold 82+). New matches appear here within hours of each harvest.</p>';
+    : '<p class="muted">Queue is empty. Only verified Tier 1 opportunities with confirmed eligibility and a 90+ score are auto-submitted. New matches appear after each harvest.</p>';
   const pend = await api('/api/jobs?status=PENDING_APPROVAL&limit=8');
   $('#pendinglist').innerHTML = pend.jobs.length ? `<table><tr><th>Score</th><th>Company</th><th>Role</th><th>Location</th><th></th></tr>` +
     pend.jobs.map(j=>`<tr><td class="score ${cls(j.match_score)}">${j.match_score??'—'}</td>
@@ -326,12 +353,19 @@ async function openJob(id){
     </div>
     ${ans.fit?`<h2>AI fit analysis</h2><div class="kv" style="margin-bottom:10px">
       ${ans.fit.role_category?`<b>Category</b><span>${esc(ans.fit.role_category)}</span>`:''}
+      ${ans.fit.tier?`<b>Priority tier</b><span>${esc(ans.fit.tier)}</span>`:''}
+      ${ans.fit.income_pipeline?`<b>Opportunity pipeline</b><span>${esc(ans.fit.income_pipeline)}</span>`:''}
+      ${ans.fit.geographical_eligibility?`<b>Ethiopia eligibility</b><span>${esc(ans.fit.geographical_eligibility)}</span>`:''}
       ${ans.fit.location_verdict?`<b>Location verdict</b><span>${esc(ans.fit.location_verdict)}</span>`:''}
+      ${ans.fit.visa_sponsorship?`<b>Visa sponsorship</b><span>${esc(ans.fit.visa_sponsorship)}</span>`:''}
+      ${ans.fit.compensation?`<b>Compensation</b><span>${esc(ans.fit.compensation)}</span>`:''}
+      ${ans.fit.deadline?`<b>Deadline</b><span>${esc(ans.fit.deadline)}</span>`:''}
       ${ans.fit.decision?`<b>Decision</b><span>${esc(ans.fit.decision)}</span>`:''}
       ${ans.fit.experience_gap_analysis?`<b>Experience gap</b><span>${esc(ans.fit.experience_gap_analysis)}</span>`:''}
       ${ans.fit.disqualification_reason?`<b>Disqualified because</b><span style="color:var(--bad)">${esc(ans.fit.disqualification_reason)}</span>`:''}
       ${(ans.fit.extracted_ats_keywords||[]).length?`<b>ATS keywords</b><span>${esc(ans.fit.extracted_ats_keywords.join(', '))}</span>`:''}
       ${(ans.fit.matching_candidate_projects||[]).length?`<b>Matching projects</b><span>${esc(ans.fit.matching_candidate_projects.join(', '))}</span>`:''}
+      ${ans.fit.score_breakdown?`<b>Score evidence</b><span>${esc(Object.entries(ans.fit.score_breakdown).map(([k,v])=>k.replaceAll('_',' ') + ': ' + v).join(' · '))}</span>`:''}
     </div>`:''}
     ${ans.tailored_resume?`<h2>Tailored resume (submitted PDF)</h2>
       <div class="kv" style="margin-bottom:8px">
@@ -466,7 +500,10 @@ $('#fq').addEventListener('keydown',e=>{ if(e.key==='Enter') loadJobs(); });
     });
     Object.keys(o.provider_counts||{}).forEach(p=>$('#fprovider').insertAdjacentHTML('beforeend',`<option>${p}</option>`));
   }catch(e){ toast('API unreachable: '+e.message); }
-  loadDashboard().catch(e=>toast('Dashboard load failed: '+e.message));
+  refreshDashboard();
+  setInterval(()=>{
+    if(!document.hidden && !$('#authmodal').classList.contains('open') && !$('#tab-dashboard').classList.contains('hidden')) refreshDashboard();
+  },60000);
 })();
 </script>
 </body>

@@ -21,18 +21,22 @@
   },
   "preferences": {
     "target_roles": [
-      "Android Developer",
-      "Software Engineer Intern",
-      "Backend Python Developer",
-      "Mobile Engineer"
+      "Junior Software Engineer",
+      "React / TypeScript Developer",
+      "Mobile Application Developer",
+      "Software Engineering Intern",
+      "Junior QA Engineer",
+      "Technical Support Engineer"
     ],
     "skills": [
-      "Kotlin",
-      "Android SDK",
-      "Jetpack Compose",
-      "Python",
+      "React",
+      "TypeScript",
+      "Vite",
+      "Capacitor",
+      "Android application development",
       "SQL",
       "Firebase",
+      "Supabase",
       "REST APIs",
       "Git"
     ],
@@ -51,18 +55,18 @@
   },
   "projects": [
     {
-      "name": "Example Android App",
-      "description": "A Jetpack Compose app demonstrating Kotlin, Firebase auth, and REST API integration.",
+      "name": "Luwa Academy",
+      "description": "Independently developed educational technology product for Ethiopian students. Describe only the technologies and outcomes you can verify.",
       "url": "https://github.com/username/example-app"
     }
   ],
   "experience": [
     {
-      "title": "App Developer",
-      "company": "Company Name",
+      "title": "Founder & Independent App Developer",
+      "company": "Luwa Academy",
       "start": "Month Year",
       "end": "Present",
-      "description": "What you built/did, technologies used."
+      "description": "Independent founder/project experience; do not represent this as formal employment unless it was formal employment."
     }
   ],
   "certifications": [

@@ -1,10 +1,10 @@
 """Deterministic pre-LLM filter enforcing hard eligibility constraints.
 
 Policy (user requirements):
-- REMOTE jobs only. Onsite/hybrid roles are rejected outright.
-- Must be open to someone living in Ethiopia: reject geo-pinned roles,
-  citizenship requirements, and roles demanding existing work authorization
-  or a visa *before* sponsorship in a specific country.
+- Prefer remote roles open to Ethiopia; permit onsite roles only when the
+  posting explicitly offers visa sponsorship AND relocation.
+- Reject geo-pinned roles, citizenship requirements, and roles demanding
+  existing work authorization or a visa before sponsorship.
 - Reject seniority far above candidate level.
 """
 
@@ -119,7 +119,10 @@ SPAM_RE = re.compile(
     r"paid\s+training|pay\s+to\s+apply|application\s+fee|processing\s+fee|"
     r"whatsapp\s+(me\s+)?(at|on)|telegram\s+(me\s+)?(at|on)|dm\s+me\s+to\s+apply|"
     r"commission[\s-]?only|no\s+experience\s+needed.{0,30}(earn|\$|money)|"
-    r" Guaranteed\s|risk[\s-]?free\s+(income|profit)|passive\s+income)\b",
+    r" Guaranteed\s|risk[\s-]?free\s+(income|profit)|passive\s+income|"
+    r"buy\s+(your|the)\s+equipment|send\s+(a\s+)?check|"
+    r"cryptocurrency\s+(payment|deposit)|wallet\s+address|"
+    r"password|authentication\s+code|one[ -]?time\s+code)\b",
     re.I,
 )
 
@@ -253,20 +256,37 @@ class RuleFilter:
                     reasons.append(f"asks for {yrs}+ years experience")
                     break
 
+        # Determine remote signals before evaluating sponsorship language:
+        # absence of a visa program does not matter for a global contractor role.
+        loc_remote = bool(REMOTE_LOC.search(location))
+        desc_remote = bool(REMOTE_OK.search(description[:6000]))
+
         # --- hard geo/auth blockers anywhere in posting ---
         for pattern, label in HARD_BLOCKERS:
+            # Sponsorship is irrelevant to a genuinely worldwide remote
+            # contractor role. It remains a blocker for country-pinned and
+            # onsite roles, where the candidate needs a right to work.
+            if label.startswith("no visa") and (loc_remote or desc_remote) and not GEO_PIN_LOCATION.search(location):
+                continue
             if pattern.search(text_all):
                 reasons.append(f"geo/authorization blocker: {label}")
 
-        # --- remote-only enforcement ---
-        loc_remote = bool(REMOTE_LOC.search(location))
-        desc_remote = bool(REMOTE_OK.search(description[:6000]))
-        if not (loc_remote or desc_remote):
-            reasons.append("not a remote job")
+        # --- geographical eligibility ---
+        sponsorship = bool(re.search(
+            r"\b(visa\s+sponsorship|work\s+permit\s+sponsorship|"
+            r"we\s+sponsor\s+visas?)\b", description, re.I
+        ))
+        relocation = bool(re.search(
+            r"\b(relocation\s+(assistance|support|package)|relocation\s+provided)\b",
+            description, re.I,
+        ))
+        visa_relocation = sponsorship and relocation
+        if not (loc_remote or desc_remote) and not visa_relocation:
+            reasons.append("not remote and lacks explicit visa sponsorship plus relocation")
         # geo-pinned location: "Remote - United States" style is NOT global remote.
         # normalize dashes so "Remote-United-States" and "US-Remote" both match
         loc_norm = re.sub(r"[-–—]", " ", location.strip())
-        if GEO_PIN_LOCATION.search(loc_norm) and not re.search(
+        if GEO_PIN_LOCATION.search(loc_norm) and not visa_relocation and not re.search(
             r"worldwide|anywhere|global|distributed|all\s+locations|work\s+from\s+anywhere|emea", loc_norm, re.I
         ):
             reasons.append("location is geo-pinned (onsite/hybrid or country-restricted remote)")
@@ -274,11 +294,11 @@ class RuleFilter:
         # ("remote within Pakistan", "US-based remote", "must be based in X")
         for pat in DESC_GEO_PIN_RES:
             m = pat.search(description[:8000])
-            if m:
+            if m and not visa_relocation:
                 reasons.append(f"remote role geo-locked: '{m.group(0)[:60]}'")
                 break
-        if ON_SITE_HINT.search(location) and not loc_remote:
-            reasons.append("on-site/hybrid location")
+        if ON_SITE_HINT.search(location) and not loc_remote and not visa_relocation:
+            reasons.append("on-site/hybrid location without explicit visa sponsorship plus relocation")
 
         reasons = list(dict.fromkeys(reasons))
         return FilterResult(passed=not reasons, reasons=reasons)

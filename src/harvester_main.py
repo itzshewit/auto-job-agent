@@ -347,6 +347,13 @@ def _fit_payload(ev) -> dict:
         "tailored_cover_letter": ev.tailored_cover_letter,
         "key_highlights": ev.key_highlights,
         "fit": {
+            "score_breakdown": getattr(ev, "score_breakdown", {}),
+            "tier": getattr(ev, "tier", "REJECTED"),
+            "income_pipeline": getattr(ev, "income_pipeline", "LONG_TERM"),
+            "geographical_eligibility": getattr(ev, "geographical_eligibility", "UNCLEAR"),
+            "visa_sponsorship": getattr(ev, "visa_sponsorship", "UNKNOWN"),
+            "compensation": getattr(ev, "compensation", "Unknown"),
+            "deadline": getattr(ev, "deadline", "Unknown"),
             "role_category": getattr(ev, "role_category", "OTHER"),
             "location_verdict": getattr(ev, "location_verdict", ""),
             "extracted_ats_keywords": getattr(ev, "extracted_ats_keywords", []),
@@ -390,7 +397,15 @@ async def _route_evaluation(
 
     supported = _auto_apply_supported(posting)
     decision = getattr(ev, "decision", "") or ""
-    if supported and used_llm and decision == "AUTO_APPLY":
+    # Zero-touch submission is reserved for verified Tier 1 roles. The LLM's
+    # recommendation is not sufficient on its own: explicit geographic
+    # evidence and the profile's auto-submit threshold are mandatory.
+    tier = getattr(ev, "tier", "")
+    geo = getattr(ev, "geographical_eligibility", "UNCLEAR")
+    auto_threshold = load_profile().autonomy.auto_submit_min_score
+    if (supported and used_llm and decision == "AUTO_APPLY"
+            and tier == "TIER_1" and geo == "CONFIRMED"
+            and ev.score >= auto_threshold):
         # full auto-apply: worker fills & submits without human approval
         await db.set_status(job_id, "AUTO_QUEUED")
         stats["auto_queued"] += 1

@@ -182,6 +182,11 @@ async def run() -> dict[str, int]:
         shot = result.screenshot_path or ""
         if result.success and result.status == "APPLIED":
             await db.record_application()
+            from datetime import datetime, timedelta, timezone
+            await db.record_submission(
+                job["id"],
+                follow_up_date=(datetime.now(timezone.utc) + timedelta(days=7)).date().isoformat(),
+            )
             await db.update_job(job["id"], status="APPLIED",
                                 screenshot_path=shot, error_log=result.error)
             await _receipt(await db.get_job(job["id"]) or job, "✅ Applied", shot)

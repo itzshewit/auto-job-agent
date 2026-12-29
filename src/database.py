@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -129,12 +129,16 @@ class Database:
 
     async def upsert_job(self, job: dict[str, Any]) -> int | None:
         """Insert job if URL unseen. Returns new row id, or None if duplicate."""
+        drafted_json = None
+        if "drafted_answers" in job:
+            drafted_json = json.dumps(job["drafted_answers"])
         async with self.session() as conn:
             cur = await conn.execute(
                 """INSERT OR IGNORE INTO jobs
                    (external_id, ats_provider, company, title, location, url,
-                    apply_url, description_raw, status, posted_at, discovered_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                    apply_url, description_raw, status, posted_at, discovered_at,
+                    drafted_answers_json)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     job.get("external_id"),
                     job.get("ats_provider"),
@@ -147,6 +151,7 @@ class Database:
                     job.get("status", "DISCOVERED"),
                     job.get("posted_at") or None,
                     datetime.now(timezone.utc).isoformat(),
+                    drafted_json,
                 ),
             )
             await conn.commit()
@@ -193,12 +198,17 @@ class Database:
 
     async def reeval_candidates(self, limit: int = 120) -> list[dict[str, Any]]:
         """Previously scored jobs worth re-evaluating under newer prompts:
-        pending-review and filtered-out rows that already have a match_score."""
+        pending-review and filtered-out rows that already have a match_score.
+
+        Jobs from the last 14 days sort first — they are the recoverable
+        heuristic-scored backlog; older rows fill whatever capacity remains.
+        """
         async with self.session() as conn:
             cur = await conn.execute(
                 "SELECT * FROM jobs WHERE status IN ('PENDING_APPROVAL','FILTERED_OUT','MANUAL_ONLY') "
                 "AND match_score IS NOT NULL AND match_score >= 40 "
-                "ORDER BY match_score DESC LIMIT ?",
+                "ORDER BY (created_at >= datetime('now','-14 days')) DESC, "
+                "match_score DESC LIMIT ?",
                 (limit,),
             )
             return [dict(r) for r in await cur.fetchall()]
@@ -213,7 +223,7 @@ class Database:
             return [dict(r) for r in await cur.fetchall()]
 
     async def count_today(self, status: str | None = None) -> int:
-        today = date.today().isoformat()
+        today = datetime.now(timezone.utc).date().isoformat()
         q = "SELECT COUNT(*) c FROM jobs WHERE created_at >= ?"
         args: tuple[Any, ...] = (today,)
         if status:
@@ -292,6 +302,7 @@ class Database:
             "recruitee": "recruitee_boards",
             "personio": "personio_boards",
             "workable": "workable_boards",
+            "teamtailor": "teamtailor_boards",
         }
         for provider, key in keymap.items():
             for slug in targets.get(key, []):
@@ -320,12 +331,26 @@ class Database:
     async def set_paused(self, paused: bool) -> None:
         await self.set_state("is_paused", "1" if paused else "0")
 
+    @staticmethod
+    def _today_utc() -> str:
+        return datetime.now(timezone.utc).date().isoformat()
+
     async def applied_today_count(self) -> int:
+        """Applications recorded since 00:00 UTC.
+
+        The counter self-heals on read: whenever the stored date is stale the
+        counter is reset, so dashboard/cap checks can never report yesterday's
+        total as today's.
+        """
+        today = self._today_utc()
+        if await self.get_state("daily_count_date", "") != today:
+            await self.set_state("daily_count_date", today)
+            await self.set_state("daily_applied_count", "0")
         return int(await self.get_state("daily_applied_count", "0") or 0)
 
     async def record_application(self) -> int:
-        """Increment daily counter (resets on date change). Returns new count."""
-        today = date.today().isoformat()
+        """Increment daily counter (resets on UTC date change). Returns new count."""
+        today = self._today_utc()
         last = await self.get_state("daily_count_date", "")
         if last != today:
             await self.set_state("daily_count_date", today)

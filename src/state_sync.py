@@ -36,6 +36,12 @@ SLIM_FIELDS = [
     "screenshot_path", "error_log", "created_at", "updated_at", "posted_at",
     "drafted_answers_json",
 ]
+# Lifecycle rows are always exported in full — never evicted by the cap.
+LIFECYCLE_STATUSES = (
+    "APPLIED", "INTERVIEW", "OFFER", "REJECTED_BY_COMPANY",
+    "AUTO_QUEUED", "PENDING_APPROVAL", "MANUAL_ONLY",
+)
+_SLIM_COLS = ", ".join(SLIM_FIELDS)
 
 
 def _read_json(name: str, default):
@@ -115,12 +121,34 @@ async def export_state(db: Database, run_stats: dict | None = None) -> None:
         run_stats["manual"] = a.get("manual", 0) + h.get("manual", 0)
 
     async with db.session() as conn:
+        # 1) ALL lifecycle rows — the dashboard must never lose applied/
+        #    interview/offer/pending records to the discovery cap.
+        ph = ",".join("?" for _ in LIFECYCLE_STATUSES)
         cur = await conn.execute(
-            f"SELECT {', '.join(SLIM_FIELDS)} FROM jobs "
-            "ORDER BY created_at DESC LIMIT ?",
-            (MAX_EXPORTED_JOBS,),
+            f"SELECT {_SLIM_COLS} FROM jobs WHERE status IN ({ph}) "
+            "ORDER BY updated_at DESC",
+            LIFECYCLE_STATUSES,
         )
-        rows = [dict(r) for r in await cur.fetchall()]
+        lifecycle_rows = [dict(r) for r in await cur.fetchall()]
+        lifecycle_ids = [r["id"] for r in lifecycle_rows]
+
+        # 2) Discovery rows (newest first) fill the remaining cap.
+        if lifecycle_ids:
+            id_ph = ",".join("?" for _ in lifecycle_ids)
+            cur = await conn.execute(
+                f"SELECT {_SLIM_COLS} FROM jobs WHERE id NOT IN ({id_ph}) "
+                "ORDER BY created_at DESC LIMIT ?",
+                (*lifecycle_ids, MAX_EXPORTED_JOBS),
+            )
+        else:
+            cur = await conn.execute(
+                f"SELECT {_SLIM_COLS} FROM jobs "
+                "ORDER BY created_at DESC LIMIT ?",
+                (MAX_EXPORTED_JOBS,),
+            )
+        discovery_rows = [dict(r) for r in await cur.fetchall()]
+
+    rows = lifecycle_rows + discovery_rows
 
     for r in rows:
         try:

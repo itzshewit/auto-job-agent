@@ -15,3 +15,4 @@ deploy/oracle_key*
 cloudflared.exe
 
 .vercel/
+audit_withdrawals/

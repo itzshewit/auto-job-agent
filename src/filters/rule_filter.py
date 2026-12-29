@@ -11,8 +11,10 @@ Policy (user requirements):
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
+
+from config import get_settings
 
 if TYPE_CHECKING:
     from ..scrapers.base import JobPosting
@@ -143,11 +145,17 @@ OFF_FIELD_TITLE = re.compile(
     r"insurance|real\s+estate|realtor|mortgage|loan\s+officer|"
     r"fashion|makeup\s+artist|photographer|videographer|"
     r"hrbp|payroll|benefits\s+specialist|office\s+coordinator|"
-    r"customer\s+service\s+(rep|agent|associate)|call\s+center)\b",
+    r"customer\s+service\s+(rep|agent|associate)|call\s+center|"
+    r"product\s+(manager|owner|designer)|product\s+management|"
+    r"program\s+manager|project\s+manager|scrum\s+master|business\s+analyst|"
+    r"ux\s+designer|ui\s+designer|graphic\s+designer|visual\s+designer)\b",
     re.I,
 )
 
-# tech keywords that rescue a borderline title (e.g. "Technical Support Engineer")
+# tech keywords that rescue a borderline title (e.g. "Technical Support Engineer").
+# NOTE: seniority/level words (intern, junior, associate, ...) are deliberately
+# NOT tech signals — "Product Marketing Associate" must not be rescued by the
+# word "Associate".
 TECH_TITLE = re.compile(
     r"\b(engineer|developer|programmer|software|web|mobile|android|ios|"
     r"backend|front[\s-]?end|full[\s-]?stack|devops|sre|qa|quality\s+assurance|"
@@ -155,9 +163,7 @@ TECH_TITLE = re.compile(
     r"ai|artificial\s+intelligence|cloud|infrastructure|platform|"
     r"api|database|db|sql|automation|script|technical|it\s|ict|"
     r"support\s+engineer|solutions?\s+engineer|firmware|embedded|"
-    r"blockchain|crypto|game\s+dev|unity|unreal|ar/vr|"
-    r"intern|internship|co-?op|new[\s-]?grad|graduate|junior|entry|associate|"
-    r"trainee|apprentice|fellow)\b",
+    r"blockchain|crypto|game\s+dev|unity|unreal|ar/vr)\b",
     re.I,
 )
 
@@ -171,15 +177,33 @@ YEARS_REQ_RE = re.compile(
 
 # soft phrasing that still signals a senior-level ask
 YEARS_SOFT_RE = re.compile(
-    r"(\d{1,2})\s*\+?\s*years?\s+(of\s+)?(relevant\s+|professional\s+|industry\s+)?experience",
+    r"(\d{1,2})\s*\+?\s*years?\s+(?:of\s+)?(?:[a-z][\w-]*\s+){0,3}experience\b",
     re.I,
 )
+
+
+# aggregator providers repost dead/stale listings far more often than
+# first-party ATS boards — they get a tighter freshness window
+AGGREGATOR_PROVIDERS = {"rss", "github_career_list"}
+ATS_STALE_DAYS = 35  # first-party boards: evergreen reqs stay open for weeks
 
 
 @dataclass
 class FilterResult:
     passed: bool
     reasons: list[str]
+    codes: list[str] = field(default_factory=list)
+
+
+# machine-readable rejection codes persisted for funnel analytics
+REJECT_SPAM = "REJECT_SPAM"
+REJECT_THIN = "REJECT_THIN"
+REJECT_URL = "REJECT_URL"
+REJECT_SENIORITY = "REJECT_SENIORITY"
+REJECT_FIELD = "REJECT_FIELD"
+REJECT_STALE = "REJECT_STALE"
+REJECT_YOE = "REJECT_YOE"
+REJECT_GEO = "REJECT_GEO"
 
 
 def _get(job: "JobPosting | dict", key: str) -> str:
@@ -196,13 +220,19 @@ class RuleFilter:
         location = _get(job, "location")
         description = _get(job, "description_raw")
         url = _get(job, "url") or _get(job, "apply_url")
+        provider = (_get(job, "ats_provider") or "").lower()
         reasons: list[str] = []
+        codes: list[str] = []
+
+        def reject(code: str, reason: str) -> None:
+            codes.append(code)
+            reasons.append(reason)
 
         text_all = f"{title}\n{location}\n{description[:8000]}"
 
         # --- spam ---
         if SPAM_RE.search(text_all):
-            reasons.append("spam/non-job pattern")
+            reject(REJECT_SPAM, "spam/non-job pattern")
 
         # --- missing essentials ---
         # curated GitHub career lists carry only row-level info (title/company/
@@ -212,48 +242,55 @@ class RuleFilter:
             tags = job.get("tags") or []
         min_desc = 40 if "github_career_list" in (tags or []) else 200
         if not title.strip() or len(description.strip()) < min_desc:
-            reasons.append("missing title or substantive description")
+            reject(REJECT_THIN, "missing title or substantive description")
         if not url.startswith(("http://", "https://")):
-            reasons.append("no valid apply URL")
+            reject(REJECT_URL, "no valid apply URL")
 
-        # --- seniority blockers on title ---
+        # --- Stage A: title/department hard gate ---
         m = SENIORITY_BLOCKERS.search(title)
         if m:
-            reasons.append(f"seniority blocker in title: '{m.group(0)}'")
-
-        # --- field relevance: title must be software/tech-related ---
+            reject(REJECT_SENIORITY, f"seniority blocker in title: '{m.group(0)}'")
         if OFF_FIELD_TITLE.search(title) and not TECH_TITLE.search(title):
-            reasons.append("off-field role (not software/tech)")
+            reject(REJECT_FIELD, "off-field role (not software/tech)")
 
         # --- freshness: reject stale postings when the ATS exposes a date ---
+        # Aggregators (RSS feeds, career-list imports) get a tight 72h window —
+        # they repost dead listings constantly. First-party ATS boards keep a
+        # 35-day window because evergreen reqs legitimately stay open for weeks.
         posted = _get(job, "posted_at")
         if posted:
             try:
                 from datetime import datetime, timezone
                 dt = datetime.fromisoformat(posted.replace("Z", "+00:00"))
                 age_days = (datetime.now(timezone.utc) - dt).days
-                if age_days > 35:
-                    reasons.append(f"stale posting ({age_days} days old)")
+                if provider in AGGREGATOR_PROVIDERS:
+                    max_days = get_settings().aggregator_freshness_hours / 24.0
+                    if age_days > max_days:
+                        reject(REJECT_STALE,
+                               f"stale aggregator posting ({age_days:.1f} days old, "
+                               f"limit {get_settings().aggregator_freshness_hours}h)")
+                elif age_days > ATS_STALE_DAYS:
+                    reject(REJECT_STALE, f"stale posting ({age_days} days old)")
             except Exception:
                 pass
 
-        # --- experience-level gate: candidate has ~1 year, graduating 2027 ---
+        # --- Stage B: experience-level gate (~1yr candidate, graduating 2027) ---
         for m in YEARS_REQ_RE.finditer(text_all):
             try:
                 yrs = int(m.group(3))
             except (IndexError, ValueError):
                 continue
             if yrs >= 3:
-                reasons.append(f"requires {yrs}+ years experience")
+                reject(REJECT_YOE, f"requires {yrs}+ years experience")
                 break
-        if not any("years experience" in r for r in reasons):
+        if not any(REJECT_YOE in c for c in codes):
             for m in YEARS_SOFT_RE.finditer(description[:6000]):
                 try:
                     yrs = int(m.group(1))
                 except (IndexError, ValueError):
                     continue
                 if yrs >= 4:
-                    reasons.append(f"asks for {yrs}+ years experience")
+                    reject(REJECT_YOE, f"asks for {yrs}+ years experience")
                     break
 
         # Determine remote signals before evaluating sponsorship language:
@@ -269,36 +306,47 @@ class RuleFilter:
             if label.startswith("no visa") and (loc_remote or desc_remote) and not GEO_PIN_LOCATION.search(location):
                 continue
             if pattern.search(text_all):
-                reasons.append(f"geo/authorization blocker: {label}")
+                reject(REJECT_GEO, f"geo/authorization blocker: {label}")
 
         # --- geographical eligibility ---
+        # negation guard: "we do NOT offer visa sponsorship or relocation"
+        # must not count as an offer — the bare keyword regexes match the
+        # negated clause otherwise
+        sponsorship_denied = bool(re.search(
+            r"\b(do|does|did)\s+not\s+(offer|provide|sponsor)|\bdon'?t\s+(offer|provide|sponsor)|"
+            r"\bno\s+(visa\s+)?sponsorship\b|\bsponsorship\s+(is\s+)?not\s+(available|offered|provided|possible)\b|"
+            r"\bunable\s+to\s+(offer|provide|sponsor)|\bcannot\s+(offer|provide|sponsor)|"
+            r"\bnot\s+(able|eligible)\s+to\s+sponsor",
+            description[:6000], re.I))
         sponsorship = bool(re.search(
             r"\b(visa\s+sponsorship|work\s+permit\s+sponsorship|"
-            r"we\s+sponsor\s+visas?)\b", description, re.I
-        ))
+            r"we\s+sponsor\s+visas?|sponsorship\s+(is\s+)?available|"
+            r"offer(s|ing)?\s+visa\s+sponsorship)\b", description, re.I
+        )) and not sponsorship_denied
         relocation = bool(re.search(
-            r"\b(relocation\s+(assistance|support|package)|relocation\s+provided)\b",
+            r"\b(relocation\s+(assistance|support|package)|relocation\s+provided|"
+            r"we\s+(offer|provide)\s+relocation)\b",
             description, re.I,
-        ))
+        )) and not sponsorship_denied
         visa_relocation = sponsorship and relocation
         if not (loc_remote or desc_remote) and not visa_relocation:
-            reasons.append("not remote and lacks explicit visa sponsorship plus relocation")
+            reject(REJECT_GEO, "not remote and lacks explicit visa sponsorship plus relocation")
         # geo-pinned location: "Remote - United States" style is NOT global remote.
         # normalize dashes so "Remote-United-States" and "US-Remote" both match
         loc_norm = re.sub(r"[-–—]", " ", location.strip())
         if GEO_PIN_LOCATION.search(loc_norm) and not visa_relocation and not re.search(
             r"worldwide|anywhere|global|distributed|all\s+locations|work\s+from\s+anywhere|emea", loc_norm, re.I
         ):
-            reasons.append("location is geo-pinned (onsite/hybrid or country-restricted remote)")
+            reject(REJECT_GEO, "location is geo-pinned (onsite/hybrid or country-restricted remote)")
         # description-level country locks on "remote" postings
         # ("remote within Pakistan", "US-based remote", "must be based in X")
         for pat in DESC_GEO_PIN_RES:
             m = pat.search(description[:8000])
             if m and not visa_relocation:
-                reasons.append(f"remote role geo-locked: '{m.group(0)[:60]}'")
+                reject(REJECT_GEO, f"remote role geo-locked: '{m.group(0)[:60]}'")
                 break
         if ON_SITE_HINT.search(location) and not loc_remote and not visa_relocation:
-            reasons.append("on-site/hybrid location without explicit visa sponsorship plus relocation")
+            reject(REJECT_GEO, "on-site/hybrid location without explicit visa sponsorship plus relocation")
 
         reasons = list(dict.fromkeys(reasons))
-        return FilterResult(passed=not reasons, reasons=reasons)
+        return FilterResult(passed=not reasons, reasons=reasons, codes=codes)

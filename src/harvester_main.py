@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -28,11 +29,14 @@ from scrapers.discovery import discover_new_slugs  # noqa: E402
 from scrapers.greenhouse import GreenhouseScraper  # noqa: E402
 from scrapers.lever import LeverScraper  # noqa: E402
 from scrapers.extra_boards import (  # noqa: E402
+    ArbeitnowScraper,
     JobicyScraper,
+    JobspressoScraper,
     PersonioScraper,
     RecruiteeScraper,
     RemoteOKScraper,
     SmartRecruitersScraper,
+    TeamtailorScraper,
     WorkingNomadsScraper,
 )
 from scrapers.github_lists import GitHubListsScraper  # noqa: E402
@@ -67,6 +71,8 @@ RSS_SCRAPERS = [
     JobicyScraper,
     WorkingNomadsScraper,
     RemoteOKScraper,
+    ArbeitnowScraper,
+    JobspressoScraper,
 ]
 
 EXTRA_BOARD_SCRAPERS = {
@@ -74,6 +80,7 @@ EXTRA_BOARD_SCRAPERS = {
     "recruitee": RecruiteeScraper,
     "personio": PersonioScraper,
     "workable": WorkableScraper,
+    "teamtailor": TeamtailorScraper,
 }
 
 AUTO_APPLY_PROVIDERS = ("greenhouse", "lever", "ashby")
@@ -140,13 +147,14 @@ async def collect_jobs(db: Database) -> list[JobPosting]:
                     if "404" in str(e):
                         await db.deactivate_source(provider, src["company_slug"])
 
-    # slug-based boards (smartrecruiters, recruitee, personio)
+    # slug-based boards (smartrecruiters, recruitee, personio, workable, teamtailor)
     async with SmartRecruitersScraper(timeout=s.request_timeout_seconds) as sr, \
                RecruiteeScraper(timeout=s.request_timeout_seconds) as rc, \
                PersonioScraper(timeout=s.request_timeout_seconds) as ps, \
-               WorkableScraper(timeout=s.request_timeout_seconds) as wk:
+               WorkableScraper(timeout=s.request_timeout_seconds) as wk, \
+               TeamtailorScraper(timeout=s.request_timeout_seconds) as tt:
         extra = {"smartrecruiters": sr, "recruitee": rc, "personio": ps,
-                 "workable": wk}
+                 "workable": wk, "teamtailor": tt}
         for provider, scraper in extra.items():
             for src in (await db.active_sources(provider))[: s.harvester_batch_limit]:
                 try:
@@ -243,11 +251,12 @@ async def run_harvest() -> dict[str, int]:
             log.warning("discovery failed: %s", e)
 
     autonomy = profile.autonomy
-    apply_min = autonomy.auto_apply_min_score
+    min_score = autonomy.approval_min_score or MIN_REVIEW_SCORE
     new_manual: list[dict] = []
     new_pending: list[dict] = []
     gh_list_scored = 0  # cap LLM spend on thin-description list jobs
     GH_LIST_LLM_CAP = 80
+    reject_codes: dict[str, int] = {}
 
     # pre-rank by cheap skill/role relevance so the LLM budget is spent
     # on the best-fitting jobs first (quality > quantity)
@@ -265,10 +274,21 @@ async def run_harvest() -> dict[str, int]:
                 stats["duplicates"] += 1
                 continue
 
-        # deterministic pre-filter
+        # deterministic pre-filter — persist machine-readable reject codes so
+        # the dashboard can show the funnel (REJECT_GEO / REJECT_SENIORITY ...)
         fr = rule_filter.evaluate(posting)
         if not fr.passed:
-            await db.upsert_job({**posting.to_db_dict(), "status": "FILTERED_OUT"})
+            for code in fr.codes:
+                reject_codes[code] = reject_codes.get(code, 0) + 1
+            await db.upsert_job({
+                **posting.to_db_dict(),
+                "status": "FILTERED_OUT",
+                "drafted_answers": {"fit": {
+                    "decision": "SKIP",
+                    "filter_codes": fr.codes,
+                    "filter_reasons": fr.reasons,
+                }},
+            })
             known_urls.add(posting.url)
             stats["filtered"] += 1
             continue
@@ -316,7 +336,7 @@ async def run_harvest() -> dict[str, int]:
             continue
 
         await _route_evaluation(
-            db, job_id, posting, ev, used_llm, apply_min,
+            db, job_id, posting, ev, used_llm, min_score,
             stats, new_pending, new_manual,
         )
 
@@ -326,11 +346,14 @@ async def run_harvest() -> dict[str, int]:
     # second pass: re-score previously evaluated jobs under the CURRENT prompt —
     # this is what refills the apply queue as filters/prompts improve over time
     try:
-        await _reevaluate(db, llm, profile, apply_min, stats,
+        await _reevaluate(db, llm, profile, min_score, stats,
                           new_pending, new_manual)
     except Exception as e:
         log.warning("re-evaluation pass failed: %s", e)
 
+    if reject_codes:
+        stats["reject_codes"] = reject_codes
+        log.info("filter reject codes: %s", reject_codes)
     log.info("Harvest complete: %s", stats)
     try:
         await db.set_state("last_harvest",
@@ -342,10 +365,45 @@ async def run_harvest() -> dict[str, int]:
     return stats
 
 
-def _fit_payload(ev) -> dict:
+async def run_reeval_only() -> dict[str, int]:
+    """Self-healing pass: re-evaluate the stored backlog with the current
+    prompt/filter rules BEFORE any new scraping happens.
+
+    Runs on every pipeline invocation so a provider outage or a prompt upgrade
+    can never leave the apply queue frozen — heuristic-scored and eval-error
+    jobs from the last 14 days are recovered first.
+    """
+    s = get_settings()
+    profile = load_profile()
+    db = Database()
+    await db.init()
+    llm = get_llm_client()
+    autonomy = profile.autonomy
+    min_score = autonomy.approval_min_score or MIN_REVIEW_SCORE
+    stats: dict[str, int] = {"reevaled": 0, "auto_queued": 0, "pending": 0,
+                             "manual": 0, "filtered": 0, "scored": 0}
+    new_pending: list[dict] = []
+    new_manual: list[dict] = []
+    try:
+        await _reevaluate(db, llm, profile, min_score, stats,
+                          new_pending, new_manual)
+    except Exception as e:
+        log.warning("standalone re-evaluation failed: %s", e)
+    try:
+        stats_path = Path(s.log_dir) / "reeval_stats.json"
+        stats_path.parent.mkdir(parents=True, exist_ok=True)
+        stats_path.write_text(json.dumps(stats), encoding="utf-8")
+    except Exception:
+        pass
+    log.info("re-eval-only done: %s", stats)
+    return stats
+
+
+def _fit_payload(ev, used_llm: bool = False) -> dict:
     return {
         "tailored_cover_letter": ev.tailored_cover_letter,
         "key_highlights": ev.key_highlights,
+        "eval_source": "llm" if used_llm else "heuristic",
         "fit": {
             "score_breakdown": getattr(ev, "score_breakdown", {}),
             "tier": getattr(ev, "tier", "REJECTED"),
@@ -356,8 +414,10 @@ def _fit_payload(ev) -> dict:
             "deadline": getattr(ev, "deadline", "Unknown"),
             "role_category": getattr(ev, "role_category", "OTHER"),
             "location_verdict": getattr(ev, "location_verdict", ""),
+            "experience_match": getattr(ev, "experience_match", True),
             "extracted_ats_keywords": getattr(ev, "extracted_ats_keywords", []),
             "matching_candidate_projects": getattr(ev, "matching_candidate_projects", []),
+            "tailored_angles": getattr(ev, "tailored_angles", []),
             "experience_gap_analysis": getattr(ev, "experience_gap_analysis", ""),
             "decision": getattr(ev, "decision", ""),
             "disqualification_reason": getattr(ev, "disqualification_reason", None),
@@ -365,16 +425,48 @@ def _fit_payload(ev) -> dict:
     }
 
 
+# Tier-1 auto-apply floors: internships/early-career conversion roles may
+# auto-submit at 82; other full-time roles need 85. Both additionally require
+# CONFIRMED/LIKELY geography, experience_match, a clean LLM eval, and no
+# dealbreaker — enforced in _route_evaluation.
+TIER1_INTERN_MIN_SCORE = 82
+TIER1_FULLTIME_MIN_SCORE = 85
+# Tier-2 review floor: anything scored below is auto-rejected
+MIN_REVIEW_SCORE = 70
+
+_INTERN_RE = re.compile(
+    r"\b(intern|internship|co-?op|trainee|apprentice|new[\s-]?grad|"
+    r"graduate|early[\s-]?career|entry[\s-]?level|junior|associate)\b", re.I)
+
+
+def _tier1_floor(ev, posting: JobPosting) -> int:
+    """Auto-submit score floor: 82 for internships/early-career, else 85."""
+    if getattr(ev, "role_category", "") == "PAID_INTERNSHIP" or _INTERN_RE.search(
+        posting.title or ""
+    ):
+        return TIER1_INTERN_MIN_SCORE
+    return TIER1_FULLTIME_MIN_SCORE
+
+
 async def _route_evaluation(
     db: Database, job_id: int, posting: JobPosting, ev, used_llm: bool,
-    apply_min: int, stats: dict, new_pending: list, new_manual: list,
+    min_score: int, stats: dict, new_pending: list, new_manual: list,
 ) -> None:
-    """Persist evaluation + route job to AUTO_QUEUED / PENDING / MANUAL / OUT."""
+    """Persist evaluation + route job to AUTO_QUEUED / PENDING / MANUAL / OUT.
+
+    Tier policy:
+      - AUTO_REJECT: score < 70, INELIGIBLE geography, experience_match false,
+        or any hard dealbreaker -> FILTERED_OUT
+      - TIER 1 (AUTO_QUEUED): real LLM eval + decision AUTO_APPLY + score at
+        the internship (82) or full-time (85) floor + CONFIRMED/LIKELY geo +
+        experience_match + zero dealbreakers + supported ATS domain
+      - TIER 2 (PENDING_APPROVAL / MANUAL_ONLY): everything else that passed
+    """
     await db.update_job(
         job_id,
         match_score=ev.score,
         match_reasoning=ev.reasoning,
-        drafted_answers=_fit_payload(ev),
+        drafted_answers=_fit_payload(ev, used_llm),
     )
     stats["scored"] += 1
 
@@ -384,33 +476,41 @@ async def _route_evaluation(
     eligible = ev.is_eligible_globally or location_verdict in (
         "GLOBAL_REMOTE", "EMEA_COMPATIBLE", "VISA_SPONSORED")
 
-    # ghost/spam or LLM-rejected -> out, regardless of score
-    if (not eligible or ev.score < apply_min
-            or not getattr(ev, "is_genuine_active_role", True)
-            or getattr(ev, "decision", "SKIP") == "SKIP"
-            # verdict fields only exist on real LLM evals — heuristic
-            # JobEvaluations carry the REJECT_GEO_LOCKED model default
-            or (used_llm and location_verdict == "REJECT_GEO_LOCKED")
-            or getattr(ev, "graduation_date_compatible", True) is False):
+    geo = getattr(ev, "geographical_eligibility", "UNCLEAR")
+    experience_match = getattr(ev, "experience_match", True)
+    decision = getattr(ev, "decision", "") or ""
+
+    # ghost/spam or hard disqualifier -> out, regardless of score
+    dealbreaker = (
+        not eligible
+        or ev.score < min_score
+        or not getattr(ev, "is_genuine_active_role", True)
+        or decision == "SKIP"
+        # verdict fields only exist on real LLM evals — heuristic
+        # JobEvaluations carry the REJECT_GEO_LOCKED model default
+        or (used_llm and location_verdict == "REJECT_GEO_LOCKED")
+        or getattr(ev, "graduation_date_compatible", True) is False
+        or experience_match is False
+        or geo == "INELIGIBLE"
+    )
+    if dealbreaker:
         await db.set_status(job_id, "FILTERED_OUT", ev.reasoning)
         return
 
     supported = _auto_apply_supported(posting)
-    decision = getattr(ev, "decision", "") or ""
-    # Zero-touch submission is reserved for verified Tier 1 roles. The LLM's
-    # recommendation is not sufficient on its own: explicit geographic
-    # evidence and the profile's auto-submit threshold are mandatory.
-    tier = getattr(ev, "tier", "")
-    geo = getattr(ev, "geographical_eligibility", "UNCLEAR")
-    auto_threshold = load_profile().autonomy.auto_submit_min_score
+    # Zero-touch submission is reserved for verified Tier 1 roles: a real LLM
+    # eval that explicitly chose AUTO_APPLY, cleared the tier score floor,
+    # confirmed geography at CONFIRMED/LIKELY, and matched experience.
+    tier1_geo = geo in ("CONFIRMED", "LIKELY")
     if (supported and used_llm and decision == "AUTO_APPLY"
-            and tier == "TIER_1" and geo == "CONFIRMED"
-            and ev.score >= auto_threshold):
+            and getattr(ev, "tier", "") == "TIER_1"
+            and tier1_geo and experience_match
+            and ev.score >= _tier1_floor(ev, posting)):
         # full auto-apply: worker fills & submits without human approval
         await db.set_status(job_id, "AUTO_QUEUED")
         stats["auto_queued"] += 1
     elif supported:
-        # heuristic-scored only -> human glance on dashboard first
+        # heuristic-scored or sub-Tier-1 -> human glance on dashboard first
         await db.set_status(job_id, "PENDING_APPROVAL")
         stats["pending"] += 1
         new_pending.append({"t": posting.title, "c": posting.company,
@@ -423,8 +523,44 @@ async def _route_evaluation(
                            "s": ev.score, "u": posting.apply_url})
 
 
+def _eval_meta(row: dict) -> tuple[bool, bool]:
+    """Return (needs_llm, is_recent) for a stored job row.
+
+    needs_llm: the row has never had a real LLM evaluation (heuristic-scored,
+    eval-error, or pre-eval_source legacy rows). LLM-reviewed jobs are still
+    re-evaluated but always sort behind the recoverable backlog.
+    """
+    try:
+        prev = json.loads(row.get("drafted_answers_json") or "{}")
+    except Exception:
+        prev = {}
+    decision = (prev.get("fit") or {}).get("decision")
+    if decision in ("AUTO_APPLY", "SKIP"):
+        return False, False  # decided — caller skips anyway
+    source = prev.get("eval_source") or ""
+    reasoning = row.get("match_reasoning") or ""
+    if source == "llm":
+        needs_llm = False
+    elif source == "heuristic":
+        needs_llm = True
+    else:
+        # legacy rows predate eval_source: the heuristic scorer always prefixes
+        # its reasoning, so anything else was a real LLM evaluation
+        needs_llm = reasoning.startswith("Heuristic match:") or not reasoning
+    created = row.get("created_at") or ""
+    try:
+        from datetime import datetime, timedelta, timezone
+        dt = datetime.fromisoformat(str(created).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        is_recent = dt >= datetime.now(timezone.utc) - timedelta(days=14)
+    except Exception:
+        is_recent = False
+    return needs_llm, is_recent
+
+
 async def _reevaluate(
-    db: Database, llm, profile, apply_min: int,
+    db: Database, llm, profile, min_score: int,
     stats: dict, new_pending: list, new_manual: list,
 ) -> None:
     """Re-score stored jobs (PENDING_APPROVAL / FILTERED_OUT with a score)
@@ -432,8 +568,8 @@ async def _reevaluate(
 
     Ordering matters: the heuristic match_score is noisy (it once scored a
     business analyst 89), so we fetch a wide pool, re-apply the free
-    deterministic rule filter, then rank by cheap keyword relevance before
-    spending any LLM calls."""
+    deterministic rule filter, then rank heuristic-backlog-first, recent-
+    first, keyword-relevance before spending any LLM calls."""
     s = get_settings()
     rule_filter = RuleFilter()
     rows = await db.reeval_candidates(limit=1500)
@@ -441,7 +577,7 @@ async def _reevaluate(
         return
 
     # build postings, drop deterministic failures for free, rank by relevance
-    pool: list[tuple[int, dict, JobPosting]] = []
+    pool: list[tuple[tuple[int, int, int], dict, JobPosting]] = []
     for row in rows:
         posting = JobPosting(
             external_id=row.get("external_id") or "",
@@ -467,11 +603,15 @@ async def _reevaluate(
                     status="FILTERED_OUT",
                     drafted_answers={"fit": {
                         "decision": "SKIP",
+                        "filter_codes": fr.codes,
+                        "filter_reasons": fr.reasons,
                         "disqualification_reason": "; ".join(fr.reasons)[:300],
                     }},
                 )
             continue
-        pool.append((_relevance(posting, profile), row, posting))
+        needs_llm, is_recent = _eval_meta(row)
+        pool.append(((1 if needs_llm else 0, 1 if is_recent else 0,
+                      _relevance(posting, profile)), row, posting))
 
     pool.sort(key=lambda x: x[0], reverse=True)
     top = pool[:120]
@@ -480,16 +620,17 @@ async def _reevaluate(
     log.info("re-evaluating %d stored jobs (of %d fetched)", len(top), len(rows))
     n = 0
     for _, row, posting in top:
-        if not llm.providers or not await _llm_budget_ok(db):
-            break
-        # skip jobs already LLM-evaluated under the current schema
-        # (heuristic "REVIEW" verdicts remain eligible for a real LLM pass)
+        # skip jobs already decided under any evaluator
         try:
             prev = json.loads(row.get("drafted_answers_json") or "{}")
             if (prev.get("fit") or {}).get("decision") in ("AUTO_APPLY", "SKIP"):
                 continue
         except Exception:
             pass
+        # no LLM capacity -> stop; heuristic re-scoring of stored jobs is a no-op
+        if not llm.providers or not await _llm_budget_ok(db):
+            break
+        used_llm = True
         try:
             ev = await llm.evaluate_job(
                 company=posting.company, title=posting.title,
@@ -499,14 +640,19 @@ async def _reevaluate(
             )
             await _llm_budget_consume(db)
         except Exception as e:
-            log.warning("re-eval LLM failed for job %s: %s", row.get("id"), e)
-            continue
+            # same fallback as the main harvest path — a provider outage
+            # must never freeze the re-evaluation pipeline
+            log.warning("re-eval LLM failed for job %s (%s) — heuristic fallback",
+                        row.get("id"), e)
+            from heuristic_scorer import heuristic_evaluate
+            ev = heuristic_evaluate(posting, profile)
+            used_llm = False
         await _route_evaluation(
-            db, row["id"], posting, ev, True, apply_min,
+            db, row["id"], posting, ev, used_llm, min_score,
             stats, new_pending, new_manual,
         )
         n += 1
-        await asyncio.sleep(s.llm_call_delay_seconds)
+        await asyncio.sleep(s.llm_call_delay_seconds if used_llm else 0.05)
     stats["reevaled"] = n
     log.info("re-evaluation done: %d jobs", n)
 
@@ -581,8 +727,12 @@ async def _llm_budget_consume(db: Database) -> None:
 
 
 async def _main() -> None:
+    mode = sys.argv[1] if len(sys.argv) > 1 else "harvest"
     try:
-        stats = await run_harvest()
+        if mode == "--reeval-only":
+            stats = await run_reeval_only()
+        else:
+            stats = await run_harvest()
         log.info("done: %s", stats)
         try:
             stats_path = Path(get_settings().log_dir) / "harvest_stats.json"

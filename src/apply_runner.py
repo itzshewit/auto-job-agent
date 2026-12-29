@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import random
+import re
 import sys
 import time
 import traceback
@@ -43,6 +44,42 @@ MAX_APPLIES = int(os.environ.get("APPLY_MAX_PER_RUN", "12"))
 # human-like pacing between submissions (anti-bot cadence)
 SPACING_MIN = float(os.environ.get("APPLY_SPACING_MIN", "360"))   # 6 min
 SPACING_MAX = float(os.environ.get("APPLY_SPACING_MAX", "600"))   # 10 min
+
+
+_INTERN_TITLE_RE = re.compile(
+    r"\b(intern|internship|co-?op|trainee|apprentice|new[\s-]?grad|"
+    r"graduate|early[\s-]?career|entry[\s-]?level|junior|associate)\b", re.I)
+
+
+def _queued_job_still_tier1(job: dict) -> bool:
+    """Re-verify an AUTO_QUEUED row against the Tier-1 policy at apply time.
+
+    Rows queued before the tier recalibration (or by any buggy path) must not
+    auto-submit: require a real LLM eval that chose AUTO_APPLY, TIER_1,
+    CONFIRMED/LIKELY geography, experience_match, and the internship (82) /
+    full-time (85) score floor. Anything else is demoted to PENDING_APPROVAL.
+    """
+    try:
+        da = json.loads(job.get("drafted_answers_json") or "{}")
+    except Exception:
+        return False
+    fit = da.get("fit") or {}
+    if da.get("eval_source") != "llm" or fit.get("decision") != "AUTO_APPLY":
+        return False
+    if fit.get("tier") != "TIER_1":
+        return False
+    if fit.get("geographical_eligibility") not in ("CONFIRMED", "LIKELY"):
+        return False
+    if fit.get("experience_match") is False:
+        return False
+    intern = (fit.get("role_category") == "PAID_INTERNSHIP"
+              or bool(_INTERN_TITLE_RE.search(job.get("title") or "")))
+    floor = 82 if intern else 85
+    try:
+        score = int(job.get("match_score") or 0)
+    except (TypeError, ValueError):
+        return False
+    return score >= floor
 
 
 def _row_to_posting(row: dict) -> JobPosting:
@@ -138,6 +175,17 @@ async def run() -> dict[str, int]:
         if not queued:
             break
         job = queued[0]
+        if not _queued_job_still_tier1(job):
+            log.warning(
+                "AUTO_QUEUED job %s (%s @ %s, score=%s) fails Tier-1 "
+                "re-verification — demoting to PENDING_APPROVAL",
+                job["id"], job.get("title"), job.get("company"),
+                job.get("match_score"))
+            await db.update_job(
+                job["id"], status="PENDING_APPROVAL",
+                error_log="demoted at apply time: failed Tier-1 re-verification")
+            stats["skipped"] += 1
+            continue
         posting = _row_to_posting(job)
         log.info("Auto-applying: %s @ %s", job["title"], job["company"])
 

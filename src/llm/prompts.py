@@ -7,10 +7,167 @@ from typing import Any
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
+_GEO_ELIGIBILITY_VALUES = {"CONFIRMED", "LIKELY", "UNCLEAR", "UNCERTAIN", "INELIGIBLE"}
+_LOCATION_VERDICTS = {"GLOBAL_REMOTE", "EMEA_COMPATIBLE", "VISA_SPONSORED", "REJECT_GEO_LOCKED"}
+_TIERS = {"TIER_1", "TIER_2", "TIER_3", "REJECTED"}
+_ROLE_CATEGORIES = {"REMOTE_IMMEDIATE", "PAID_INTERNSHIP", "VISA_SPONSORED_RELOCATION", "OTHER"}
+_INCOME_PIPELINES = {"IMMEDIATE", "LONG_TERM"}
+_DECISIONS = {"AUTO_APPLY", "REVIEW", "SKIP"}
+_VISA_SPONSORSHIP = {"OFFERED", "NOT_OFFERED", "NOT_NEEDED", "UNKNOWN"}
+
+_BREAKDOWN_KEYS = {
+    "technical_role_suitability": 25,
+    "experience_compatibility": 20,
+    "geographical_eligibility": 20,
+    "educational_eligibility": 10,
+    "compensation_income_potential": 10,
+    "interview_probability": 10,
+    "career_development": 5,
+}
+
+
+def _coerce_bool(v: Any) -> Any:
+    if isinstance(v, str):
+        s = v.strip().lower()
+        if s in ("true", "yes", "1", "y"):
+            return True
+        if s in ("false", "no", "0", "n"):
+            return False
+    return v
+
+
 class JobEvaluation(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _repair_drift(cls, data: Any) -> Any:
+        """Auto-heal minor structural drift from small models before validation.
+
+        Handles the observed production failure modes: score_breakdown fields
+        flattened to the top level, missing `score`, geo eligibility emitted as
+        0/false, and enum fields returned lowercase or out-of-vocabulary.
+        """
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+
+        # unwrap a single nested evaluation object if the model wrapped it
+        if "score" not in data and "score_breakdown" not in data:
+            for v in data.values():
+                if isinstance(v, dict) and ("score" in v or "score_breakdown" in v):
+                    inner = dict(v)
+                    inner.update({k: val for k, val in data.items() if k != "evaluation"})
+                    data = inner
+                    break
+
+        # gather a score_breakdown from either the nested dict or flattened
+        # top-level criterion keys (the dominant drift mode)
+        breakdown = data.get("score_breakdown")
+        if not isinstance(breakdown, dict):
+            breakdown = {}
+        # `geographical_eligibility` is BOTH a top-level enum and a breakdown
+        # key — only harvest flat values that are actually numeric, so the
+        # string verdict ("CONFIRMED" etc.) is never swallowed into the
+        # breakdown and zeroed out.
+        flat = {
+            k: data.pop(k) for k in list(data.keys())
+            if k in _BREAKDOWN_KEYS
+            and isinstance(data[k], (int, float))
+            and not isinstance(data[k], bool)
+        }
+        for k, v in flat.items():
+            breakdown.setdefault(k, v)
+
+        score = data.get("score")
+        score_ok = isinstance(score, int) and not isinstance(score, bool)
+        if isinstance(score, float) and not isinstance(score, bool) and score.is_integer():
+            data["score"] = score_ok = int(score)
+        elif isinstance(score, str) and score.strip().lstrip("-").isdigit():
+            data["score"] = score_ok = int(score.strip())
+        elif isinstance(score, dict):
+            for k in ("value", "total", "score", "overall"):
+                if isinstance(score.get(k), (int, float)):
+                    data["score"] = score_ok = int(score[k])
+                    break
+
+        if breakdown:
+            known = {k: v for k, v in breakdown.items() if k in _BREAKDOWN_KEYS}
+            complete = len(known) == len(_BREAKDOWN_KEYS)
+            if complete or not score_ok:
+                # normalize to the exact 7-key shape, clamped to per-criterion
+                # limits, and make `score` the honest sum of the evidence
+                norm = {}
+                for k, limit in _BREAKDOWN_KEYS.items():
+                    try:
+                        norm[k] = max(0, min(limit, int(known.get(k, 0) or 0)))
+                    except (TypeError, ValueError):
+                        norm[k] = 0
+                data["score_breakdown"] = norm
+                data["score"] = sum(norm.values())
+            else:
+                # partial breakdown + explicit score: drop the breakdown so the
+                # audit validator doesn't reject an otherwise usable eval
+                data["score_breakdown"] = {}
+        elif not score_ok:
+            # no usable breakdown and no usable score -> leave for validation
+            pass
+
+        # geographical_eligibility: 0/false/none/garbage -> UNCLEAR; accept
+        # UNCERTAIN as an alias for the canonical UNCLEAR label
+        geo = data.get("geographical_eligibility")
+        if not isinstance(geo, str) or not geo.strip():
+            data["geographical_eligibility"] = "UNCLEAR"
+        else:
+            g = geo.strip().upper()
+            data["geographical_eligibility"] = "UNCLEAR" if g == "UNCERTAIN" else g
+
+        # enum-ish string fields: uppercase + snap to vocabulary
+        for key, vocab in (
+            ("tier", _TIERS), ("role_category", _ROLE_CATEGORIES),
+            ("income_pipeline", _INCOME_PIPELINES), ("decision", _DECISIONS),
+            ("visa_sponsorship", _VISA_SPONSORSHIP),
+        ):
+            v = data.get(key)
+            if isinstance(v, str):
+                v = v.strip().upper().replace("-", "_")
+                data[key] = v if v in vocab else (
+                    {"AUTO_APPLY": "AUTO_APPLY", "APPLY": "AUTO_APPLY"}.get(v, v)
+                )
+
+        lv = data.get("location_verdict")
+        if isinstance(lv, str):
+            v = lv.strip().upper().replace("-", "_").replace(" ", "_")
+            if "GLOBAL" in v or "WORLDWIDE" in v or "REMOTE" in v and "REJECT" not in v:
+                v = "GLOBAL_REMOTE"
+            elif "EMEA" in v or "AFRICA" in v:
+                v = "EMEA_COMPATIBLE"
+            elif "VISA" in v or "SPONSOR" in v or "RELOCAT" in v:
+                v = "VISA_SPONSORED"
+            elif "REJECT" in v or "INELIGIBLE" in v or "LOCK" in v or "BLOCK" in v:
+                v = "REJECT_GEO_LOCKED"
+            data["location_verdict"] = v if v in _LOCATION_VERDICTS else "REJECT_GEO_LOCKED"
+        elif lv is not None:
+            data["location_verdict"] = "REJECT_GEO_LOCKED"
+
+        # boolean-ish fields
+        for key in ("is_genuine_active_role", "is_eligible_globally",
+                    "graduation_date_compatible", "experience_match"):
+            if key in data:
+                data[key] = _coerce_bool(data[key])
+
+        # experience_match: a hard graduation incompatibility is also an
+        # experience mismatch for an early-career candidate
+        if data.get("graduation_date_compatible") is False:
+            data["experience_match"] = False
+        if "experience_match" not in data:
+            data["experience_match"] = True
+
+        return data
+
     @field_validator(
         "role_category", "location_verdict", "experience_gap_analysis",
-        "reasoning", "tailored_cover_letter", "decision",
+        "reasoning", "tailored_cover_letter", "decision", "tier",
+        "income_pipeline", "visa_sponsorship", "compensation", "deadline",
+        "disqualification_reason",
         mode="before",
     )
     @classmethod
@@ -37,11 +194,13 @@ class JobEvaluation(BaseModel):
     role_category: str = "OTHER"  # REMOTE_IMMEDIATE | PAID_INTERNSHIP | VISA_SPONSORED_RELOCATION | OTHER
     location_verdict: str = "REJECT_GEO_LOCKED"  # GLOBAL_REMOTE | EMEA_COMPATIBLE | VISA_SPONSORED | REJECT_GEO_LOCKED
     graduation_date_compatible: bool = True
+    experience_match: bool = True  # core experience/projects plausibly cover the role
     experience_gap_analysis: str = ""
     extracted_ats_keywords: list[str] = Field(default_factory=list)
     matching_candidate_projects: list[str] = Field(default_factory=list)
+    tailored_angles: list[str] = Field(default_factory=list)
     disqualification_reason: str | None = None
-    decision: str = "SKIP"  # AUTO_APPLY | SKIP
+    decision: str = "SKIP"  # AUTO_APPLY | REVIEW | SKIP
     is_eligible_globally: bool = False
     reasoning: str = ""
     tailored_cover_letter: str = ""
@@ -168,16 +327,27 @@ that are absent from the posting.
   visa sponsorship and relocation. LIKELY requires concrete positive evidence
   but not an explicit Ethiopia statement. UNCLEAR never authorizes auto-submit.
   INELIGIBLE means a country, work-authorization, citizenship, or legal block.
-- tier: TIER_1 for >=85 with CONFIRMED eligibility; TIER_2 for >=70 with
-  CONFIRMED or LIKELY eligibility; TIER_3 for >=55 without a disqualifier;
-  otherwise REJECTED. income_pipeline is IMMEDIATE for paid contract,
-  freelance, QA, technical support, paid internship, AI evaluation, or roles
-  likely to start quickly; otherwise LONG_TERM.
+- tier: TIER_1 for auto-apply-grade roles — score >=82 for paid internships /
+  early-career conversion roles, score >=85 for other full-time roles,
+  geographical_eligibility CONFIRMED or LIKELY, experience_match true, and no
+  dealbreaker. TIER_2 for score >=70 with CONFIRMED/LIKELY/UNCLEAR eligibility
+  and no dealbreaker. TIER_3 for score >=55 without a disqualifier; otherwise
+  REJECTED. income_pipeline is IMMEDIATE for paid contract, freelance, QA,
+  technical support, paid internship, AI evaluation, or roles likely to start
+  quickly; otherwise LONG_TERM.
+- experience_match: true when the candidate's real projects/skills plausibly
+  cover the role's core requirements for an early-career hire; false when the
+  role demands expertise or years he clearly lacks (deep Kubernetes,
+  specialized security, senior domain ownership, etc.).
+- tailored_angles: up to 4 short angles mapping a specific candidate proof
+  point (Luwa Academy, Kotlin/Android, React/TypeScript, Firebase/Supabase,
+  Python) to a concrete job requirement.
 - compensation: state an advertised amount/currency, "Paid; amount unknown",
   "Unpaid", or "Unknown". deadline: a stated deadline, "Rolling", or Unknown.
-- decision="AUTO_APPLY" ONLY for TIER_1, CONFIRMED geography, score >=90, and
-  no unanswered factual or legal question. Otherwise decision="REVIEW" or
-  "SKIP". A high score never overrides a restriction.
+- decision="AUTO_APPLY" ONLY for TIER_1 roles (the tier rule above),
+  experience_match true, and no unanswered factual or legal question.
+  Otherwise decision="REVIEW" or "SKIP". A high score never overrides a
+  restriction.
 - graduation_date_compatible: false if the role requires the candidate to
   already hold a completed degree or full-time availability he lacks.
 - experience_gap_analysis: 1 sentence on what the role needs vs. what he has.
@@ -236,3 +406,73 @@ JOB CONTEXT (title/company for tailoring cover-letter-style answers):
 COVER_LETTER_SYSTEM = """Write a short cover letter (max 130 words) for the candidate using
 ONLY facts from the profile. Plain text, no placeholders.
 Return ONLY valid JSON: {"letter": "<cover letter text>"}."""
+
+
+# Gemini responseSchema (OpenAPI subset) — enforced server-side so the model
+# cannot flatten score_breakdown, drop `score`, or emit wrong primitive types.
+_JOB_EVAL_BREAKDOWN = {
+    "type": "object",
+    "properties": {
+        "technical_role_suitability": {"type": "integer", "description": "0-25"},
+        "experience_compatibility": {"type": "integer", "description": "0-20"},
+        "geographical_eligibility": {"type": "integer", "description": "0-20"},
+        "educational_eligibility": {"type": "integer", "description": "0-10"},
+        "compensation_income_potential": {"type": "integer", "description": "0-10"},
+        "interview_probability": {"type": "integer", "description": "0-10"},
+        "career_development": {"type": "integer", "description": "0-5"},
+    },
+    "required": list(_BREAKDOWN_KEYS),
+}
+
+JOB_EVALUATION_RESPONSE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "is_genuine_active_role": {"type": "boolean"},
+        "score": {"type": "integer", "description": "0-100; must equal the sum of score_breakdown"},
+        "score_breakdown": _JOB_EVAL_BREAKDOWN,
+        "tier": {"type": "string", "enum": ["TIER_1", "TIER_2", "TIER_3", "REJECTED"]},
+        "income_pipeline": {"type": "string", "enum": ["IMMEDIATE", "LONG_TERM"]},
+        "geographical_eligibility": {"type": "string", "enum": ["CONFIRMED", "LIKELY", "UNCLEAR", "INELIGIBLE"]},
+        "visa_sponsorship": {"type": "string", "enum": ["OFFERED", "NOT_OFFERED", "NOT_NEEDED", "UNKNOWN"]},
+        "compensation": {"type": "string"},
+        "deadline": {"type": "string"},
+        "role_category": {"type": "string", "enum": ["REMOTE_IMMEDIATE", "PAID_INTERNSHIP", "VISA_SPONSORED_RELOCATION", "OTHER"]},
+        "location_verdict": {"type": "string", "enum": ["GLOBAL_REMOTE", "EMEA_COMPATIBLE", "VISA_SPONSORED", "REJECT_GEO_LOCKED"]},
+        "graduation_date_compatible": {"type": "boolean"},
+        "experience_match": {"type": "boolean"},
+        "experience_gap_analysis": {"type": "string"},
+        "extracted_ats_keywords": {"type": "array", "items": {"type": "string"}},
+        "matching_candidate_projects": {"type": "array", "items": {"type": "string"}},
+        "tailored_angles": {"type": "array", "items": {"type": "string"}},
+        "disqualification_reason": {"type": "string", "nullable": True},
+        "decision": {"type": "string", "enum": ["AUTO_APPLY", "REVIEW", "SKIP"]},
+        "is_eligible_globally": {"type": "boolean"},
+        "reasoning": {"type": "string"},
+        "tailored_cover_letter": {"type": "string"},
+        "key_highlights": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": [
+        "is_genuine_active_role", "score", "score_breakdown", "tier",
+        "income_pipeline", "geographical_eligibility", "visa_sponsorship",
+        "compensation", "deadline", "role_category", "location_verdict",
+        "graduation_date_compatible", "experience_match",
+        "experience_gap_analysis", "extracted_ats_keywords",
+        "matching_candidate_projects", "tailored_angles",
+        "disqualification_reason", "decision", "is_eligible_globally",
+        "reasoning", "tailored_cover_letter", "key_highlights",
+    ],
+}
+
+FORM_ANSWERS_RESPONSE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "answers": {"type": "object"},
+    },
+    "required": ["answers"],
+}
+
+COVER_LETTER_RESPONSE_SCHEMA = {
+    "type": "object",
+    "properties": {"letter": {"type": "string"}},
+    "required": ["letter"],
+}

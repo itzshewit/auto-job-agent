@@ -24,9 +24,14 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.1-flash-lite"
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
+    openrouter_api_key: str = ""
+    openrouter_model: str = "meta-llama/llama-3.3-70b-versatile"
     llm_timeout_seconds: int = 60
     llm_daily_budget: int = 300
     llm_call_delay_seconds: float = 6.0
+    # aggregator feeds repost stale listings far more often than first-party
+    # ATS boards — apply a tighter freshness window to those providers only
+    aggregator_freshness_hours: int = 72
 
     database_path: str = "data/jobs.db"
     profile_path: str = "config/profile.json"

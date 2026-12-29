@@ -213,3 +213,142 @@ class PersonioScraper(BaseScraper):
             ))
         log.info("Personio %s: %d jobs", slug, len(jobs))
         return jobs
+
+
+class ArbeitnowScraper(BaseScraper):
+    """Arbeitnow free job-board JSON API (no key, global remote-friendly)."""
+
+    provider = "rss"
+    API = "https://www.arbeitnow.com/api/job-board-api"
+
+    async def fetch_feed(self) -> list[JobPosting]:
+        try:
+            data = await self.fetch_json(self.API)
+        except Exception as e:
+            log.warning("Arbeitnow fetch failed: %s", e)
+            return []
+        jobs = []
+        for item in (data.get("data") or []) if isinstance(data, dict) else []:
+            if not isinstance(item, dict):
+                continue
+            url = item.get("url") or ""
+            loc = item.get("location") or ""
+            remote = bool(item.get("remote"))
+            jobs.append(JobPosting(
+                external_id=str(item.get("slug") or url),
+                ats_provider="rss",
+                company=item.get("company_name", ""),
+                title=item.get("title", ""),
+                location=(loc or "Remote"),
+                url=url, apply_url=url,
+                description_raw=strip_html(item.get("description", "")),
+                tags=item.get("tags") or [],
+                posted_at=_epoch_iso(item.get("created_at")),
+            ))
+        log.info("Arbeitnow: %d jobs", len(jobs))
+        return jobs
+
+    async def fetch_board(self, slug: str):
+        return await self.fetch_feed()
+
+
+class JobspressoScraper(BaseScraper):
+    """Jobspresso remote-jobs WordPress RSS feed (no key required)."""
+
+    provider = "rss"
+    FEED = "https://jobspresso.co/feed/"
+
+    async def fetch_feed(self) -> list[JobPosting]:
+        import feedparser
+        try:
+            raw = await self.fetch_text(self.FEED)
+        except Exception as e:
+            log.warning("Jobspresso fetch failed: %s", e)
+            return []
+        feed = feedparser.parse(raw)
+        jobs = []
+        for entry in feed.entries:
+            link = getattr(entry, "link", "") or ""
+            title = getattr(entry, "title", "") or ""
+            # titles often look like "Company: Role" or "Role at Company"
+            company = ""
+            if ":" in title:
+                company = title.split(":", 1)[0].strip()
+            elif " at " in title.lower():
+                company = title.rsplit(" at ", 1)[-1].strip()
+            desc = getattr(entry, "summary", "") or getattr(entry, "description", "")
+            jobs.append(JobPosting(
+                external_id=getattr(entry, "id", link),
+                ats_provider="rss",
+                company=company,
+                title=title,
+                location="Remote",
+                url=link, apply_url=link,
+                description_raw=strip_html(desc),
+                posted_at=_rss_date(entry),
+            ))
+        log.info("Jobspresso: %d jobs", len(jobs))
+        return jobs
+
+    async def fetch_board(self, slug: str):
+        return await self.fetch_feed()
+
+
+class TeamtailorScraper(BaseScraper):
+    """Teamtailor career-site RSS: https://{slug}.teamtailor.com/jobs.rss"""
+
+    provider = "teamtailor"
+
+    async def fetch_board(self, slug: str) -> list[JobPosting]:
+        slug = slug.strip().strip("/")
+        try:
+            raw = await self.fetch_text(f"https://{slug}.teamtailor.com/jobs.rss")
+        except Exception as e:
+            log.warning("Teamtailor %s failed: %s", slug, e)
+            return []
+        import feedparser
+        feed = feedparser.parse(raw)
+        jobs = []
+        for entry in feed.entries:
+            link = getattr(entry, "link", "") or ""
+            title = getattr(entry, "title", "") or ""
+            if not link or not title:
+                continue
+            company = getattr(entry, "author", "") or slug.replace("-", " ").title()
+            desc = getattr(entry, "summary", "") or getattr(entry, "description", "")
+            jobs.append(JobPosting(
+                external_id=getattr(entry, "id", link),
+                ats_provider="teamtailor",
+                company=company,
+                title=title,
+                location="Remote" if "remote" in (desc[:500] + title).lower() else "",
+                url=link, apply_url=link,
+                description_raw=strip_html(desc),
+                posted_at=_rss_date(entry),
+            ))
+        log.info("Teamtailor %s: %d jobs", slug, len(jobs))
+        return jobs
+
+
+def _epoch_iso(value) -> str:
+    """Unix timestamp -> ISO-8601 UTC string ('' when absent/invalid)."""
+    try:
+        ts = int(value)
+    except (TypeError, ValueError):
+        return ""
+    if ts <= 0:
+        return ""
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+
+
+def _rss_date(entry) -> str:
+    """Best-effort ISO date from a feedparser entry."""
+    for attr in ("published_parsed", "updated_parsed"):
+        t = getattr(entry, attr, None)
+        if t:
+            try:
+                return f"{t.tm_year:04d}-{t.tm_mon:02d}-{t.tm_mday:02d}T00:00:00+00:00"
+            except Exception:
+                pass
+    return ""

@@ -2,7 +2,10 @@ name: job-agent
 
 on:
   schedule:
-    - cron: "23 */4 * * *"   # every 4 hours
+    # two staggered 2-hourly triggers — GitHub cron is best-effort and often
+    # delays/skips single schedules; offset entries double the hit rate
+    - cron: "13 */2 * * *"
+    - cron: "47 */2 * * *"
   workflow_dispatch:          # manual "Run harvest now" trigger
 
 concurrency:
@@ -60,6 +63,7 @@ jobs:
           GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL=gemini-3.1-flash-lite
           GROQ_API_KEY=${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY=${{ secrets.OPENROUTER_API_KEY }}
           DRY_RUN=false
           HEADLESS=true
           MAX_APPLICATIONS_PER_DAY=10
@@ -70,6 +74,27 @@ jobs:
 
       - name: Import dashboard overrides into DB
         run: python src/state_sync.py import
+
+      - name: Verify jobs database cache
+        run: |
+          test -f data/jobs.db || { echo "jobs.db missing after cache restore"; exit 1; }
+          python - <<'PY'
+          import sqlite3, sys
+          con = sqlite3.connect("data/jobs.db")
+          n = con.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+          print(f"jobs.db OK: {n} rows")
+          if n == 0:
+              sys.exit("jobs.db is empty — refusing to run on a blank DB")
+          PY
+
+      - name: Self-heal: re-evaluate backlog before scraping
+        run: python src/harvester_main.py --reeval-only
+
+      - name: Drain existing apply queue (pre-scrape)
+        run: python src/apply_runner.py
+        env:
+          APPLY_RUN_SECONDS: "900"
+          APPLY_MAX_PER_RUN: "6"
 
       - name: Run harvester (scrape -> filter -> score -> queue)
         run: python src/harvester_main.py

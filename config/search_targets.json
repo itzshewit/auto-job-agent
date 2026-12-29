@@ -388,6 +388,11 @@
       "repo": "SimplifyJobs/New-Grad-Positions",
       "branch": "dev",
       "kind": "new_grad"
+    },
+    {
+      "repo": "vanshb03/Summer2027-Internships",
+      "branch": "dev",
+      "kind": "internship"
     }
   ]
 }

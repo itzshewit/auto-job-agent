@@ -124,6 +124,9 @@ jobs:
             echo "no state changes"
           else
             git commit -m "state: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            # the dashboard API can commit to this repo concurrently
+            # (overrides/controls/profile writes) — rebase onto it before push
+            git pull --rebase
             git push
           fi
 

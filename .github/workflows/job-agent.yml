@@ -87,7 +87,7 @@ jobs:
               sys.exit("jobs.db is empty — refusing to run on a blank DB")
           PY
 
-      - name: Self-heal: re-evaluate backlog before scraping
+      - name: "Self-heal: re-evaluate backlog before scraping"
         run: python src/harvester_main.py --reeval-only
 
       - name: Drain existing apply queue (pre-scrape)
